@@ -22,7 +22,7 @@ The chat reads through GitHub's read-only MCP server and writes nothing: no file
 | `flow-planning.md` | `flow-planning` sections 1–5 |
 | `flow-review.md` | `flow-review` Shared evidence contract and Change-lens selection, `review-lenses.md`, `pr-review.md` steps 1 and 3–7 |
 | `flow-handoff.md` | `planning-handoff.md` Manifest schema v2 and HANDOFF.md contents, `planning-handoff.schema.json` |
-| `system-prompt.md` | `AGENTS.md` Communication, Engineering principles, Documentation lookup and the Weft graph project-page rule; `flow-evidence` opening rule; `flow-safety` read-content, secrets and publication rules |
+| `system-prompt.md` | `AGENTS.md` Communication, Engineering principles, Documentation lookup and the Notes project-page rule; `flow-evidence` opening rule; `flow-safety` read-content, secrets and publication rules |
 
 `tests/validate.py` fails when `flow-handoff.md` no longer names every required manifest field, constant and enum value in the schema.
 
@@ -35,13 +35,13 @@ The port carries none of the rules the 2026-11 Flow batch changed (approval prom
 | Port path | Mirrors |
 |---|---|
 | `hooks/flow-core.md`, `hooks/session-start.sh` | a 2 KB always-on core that points at `flow-context.md`; Claude Code keeps only about 2 KB of hook output |
-| `hooks/flow-context.md` | `AGENTS.md` (Engineering principles, OMP / Flow execution, Weft graph, Commits, Communication, Documentation lookup, Python), `flow-safety`, `flow-evidence`, `flow-artifacts`; adds the approval record, the cloud-session rules and the Weft guard/publish functions |
+| `hooks/flow-context.md` | `AGENTS.md` (Engineering principles, OMP / Flow execution, Notes, Commits, Communication, Documentation lookup, Python), `flow-safety`, `flow-evidence`, `flow-artifacts`; adds the approval record, the cloud-session rules and the `notes_mirror` function |
 | `hooks/hooks.json`, `hooks/guard.ts` | a hooks module (`modules: ["./guard.ts"]`) that enforces the gates in the Claude Code process; it needs Claude Code 2.1.299 or later |
 | `hooks/guard/` | the record, tree identity, dispatch, secret-file, runtime-write and publication checks, behind one `Host` adapter |
 | `skills/flow-tdd`, `skills/ui-design` | verbatim; `tests/validate.py` fails on drift |
 | `skills/flow-design`, `flow-planning`, `flow-execution`, `flow-debugging`, `flow-integrating`, `flow-review` | the OMP skills, with OMP mechanics reworded |
 | `skills/flow-review/references/` | `review-lenses.md`, `audit-lenses.md`, `pr-review.md`, `author-feedback.md`, `audit.md`; `github-operations.md` is rewritten for the GitHub MCP tools and absorbs `author-operations.md` |
-| `skills/weft-worklog`, `weft-memory`, `weft-maintenance` | the OMP skills; `voice.md` and `page-archetypes.md` verbatim; `conventions.md` swaps never-commit for `weft_publish`; `memory-schema.md` adds the no-injector note |
+| `skills/notes-worklog`, `notes-memory`, `notes-maintenance` | the OMP skills plus a cloud read-only paragraph; `voice.md` and `page-archetypes.md` verbatim; `conventions.md` names the `mcp__silverbullet__<tool>` tools and adds the cloud read-only rule; `memory-schema.md` adds the no-injector note |
 | `skills/flow-external-session` | planning handoff intake, plus a handoff-out mode; the schema and validator are verbatim |
 | `agents/` | the OMP agents, `flow-evidence-verifier` included, plus `flow-cor-reviewer` for the bundled OMP `reviewer` |
 
@@ -55,8 +55,8 @@ Mechanics map:
 | `hub` clarification and `hub wait` | the agent returns BLOCKED; Main continues it with `SendMessage`; background agents notify on completion |
 | OMP `todo` | the task list |
 | OMP isolation | `isolation: "worktree"` |
-| `${WEFT_GRAPH}` as a local graph the user syncs | the same locally; in a cloud session `WEFT_GRAPH_REPO` makes `weft_guard` clone it shallow and `weft_publish` push each write to its default branch |
-| `ai-memory` hub injection | `weft-memory` recall at the start of substantive work, with `## Harness: [[Claude]]` |
+| notes through the `silverbullet` MCP server | the same locally (`mcp__silverbullet__<tool>`); in a cloud session `NOTES_MIRROR_REPO` makes `notes_mirror` clone the space read-only, and every notes write is skipped with a notice |
+| `ai-memory` hub injection | `notes-memory` recall at the start of substantive work, with `## Harness: [[Claude]]` |
 | `gh` publication behind `bash.patterns` prompts | GitHub MCP tools; the cloud harness pushes the session branch and opens a draft pull request |
 
 On Windows the hook and the Bash tool run in Git Bash; see `docs/WINDOWS.md`.
@@ -96,9 +96,9 @@ These rules cover Claude Code's file tools; the hooks module's secret-file refus
 A cloud session starts from a fresh container, so the cloud environment installs the plugin on every start. In the environment's settings:
 
 - Setup script: `claude plugin marketplace add fiatcode-gh/flow-skills && claude plugin install fiatcode@flow-skills || echo "fiatcode plugin install failed"`. This repository is public, so the setup script can fetch it without the repository being attached to the session.
-- Environment variables: `WEFT_GRAPH=/home/user/weft` and `WEFT_GRAPH_REPO=fiatcode-gh/fiat-codex`.
+- Environment variables: `NOTES_MIRROR=/home/user/notes` and `NOTES_MIRROR_REPO=fiatcode-gh/fiat-codex`.
 
-Keep `WEFT_GRAPH` on its own clone. A session that has `fiat-codex` attached checks it out on the session's own branch; `weft_publish` pushes to the default branch either way.
+Keep `NOTES_MIRROR` on its own clone. A cloud session reads the notes and never writes them: it has no SilverBullet sign-in, so journal entries, task flips and memory writes wait for a local session.
 
 ### Known misses
 
@@ -166,7 +166,7 @@ Mechanics map:
 | OMP isolation | not used; writers on the same files run one at a time |
 | `skill://<name>` reads | the `skill` tool |
 | `flow-evidence-verifier` | ported; its dispatch is enforced by the plugin (current acceptance and a complete capsule) |
-| `ai-memory` hub injection | `weft-memory` recall, with `## Harness: [[OpenCode]]` |
+| `ai-memory` hub injection | `notes-memory` recall, with `## Harness: [[OpenCode]]` |
 | `bash.patterns` prompts | `permission.bash` asks in `opencode.json` |
 
 On Windows `flow-opencode.ps1 run` sets OpenCode's shell to Git Bash; see `docs/WINDOWS.md`.

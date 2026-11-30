@@ -14,7 +14,7 @@ git log -1 --format='%h %cI' -M --diff-filter=ACDMT -- omp/rules agent/rules
 git log -1 --format='%h %cI' -M --diff-filter=ACDMT -- omp/AGENTS.md agent/AGENTS.md
 ```
 
-Without `-M --diff-filter=ACDMT` every skill reports the 2026-11-02 layout commit. The 2026-11-02 layout and name-reference commits move no baseline, even where the command lists one (it does for `weft-memory`, whose later edits there only changed the repository name or wording): take the newest earlier commit instead. Shared rule changes (`omp/rules/`, `omp/AGENTS.md`) move the baseline only for skills whose behavior they materially changed.
+Without `-M --diff-filter=ACDMT` every skill reports the 2026-11-02 layout commit. The 2026-11-02 layout and name-reference commits move no baseline, even where the command lists one (it does for the memory skill, whose later edits there only changed the repository name or wording): take the newest earlier commit instead. Shared rule changes (`omp/rules/`, `omp/AGENTS.md`) move the baseline only for skills whose behavior they materially changed.
 
 ```sh
 omp/bin/flow-sessions list --since <ISO timestamp>
@@ -71,7 +71,7 @@ Auditor reports are claims. Main opens the cited transcript lines for every tria
 - Update `docs/FIELD-TRIALS.md`: marks, the baseline note, `## Trial-failing breaks`, `## Recorded slips`, and fixed tooling defects.
 - Fix tooling defects that break documented behavior; they do not reset marks (rule 5).
 - Change doctrine only when rule 4 allows it, batch the changes, and take them through `flow-design` / `flow-planning` like any other substantial change. Check every change with section 6 first. A doctrine change resets the marks it affects.
-- Run `sh tests/run.sh`, commit locally, and log the audit in Weft.
+- Run `sh tests/run.sh`, commit locally, and log the audit in the notes space.
 
 ## 6. Check a doctrine change
 

@@ -15,6 +15,10 @@
 			"type": "stdio",
 			"command": "codebase-memory-mcp",
 			"args": []
+		},
+		"silverbullet": {
+			"type": "http",
+			"url": "https://notes.fiatcode.dev/.mcp"
 		}
 	}
 }

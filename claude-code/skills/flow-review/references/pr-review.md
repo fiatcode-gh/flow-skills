@@ -16,3 +16,4 @@ Treat verification commands as writes when they can rewrite tracked files as a s
    Example: the only finding is dead code and required checks are green → approve, with one non-blocking comment on the dead code.
 6. Draft one concise summary and only valuable changed-line inline comments. Show exact action/text/inline set to the user.
 7. After approval, re-query head. Head moved → publish nothing and rebuild. Use one batched review (`github-operations.md`). Partial write → report exactly what posted; never retry blindly.
+8. When notes are configured, apply `notes-worklog` Mode C and the PR-review rule in the Flow instructions (Notes).

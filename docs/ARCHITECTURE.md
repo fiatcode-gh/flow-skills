@@ -31,9 +31,9 @@ Native surfaces:
 | flow-ldd | folded into flow-design, flow-planning, flow-execution and flow-integrating; frozen ledgers stay read-only |
 | flow-tdd | flow-tdd (behavior-oriented) |
 | flow-debugging | flow-debugging |
-| find-todo + journal-update | weft-worklog |
-| recall-memory + memory-update + memory-gc | weft-memory |
-| retrofit | weft-maintenance |
+| find-todo + journal-update | notes-worklog |
+| recall-memory + memory-update + memory-gc | notes-memory |
+| retrofit | notes-maintenance |
 | frontend-design | ui-design |
 | blog-post | moved to the `site` project as an OMP project skill (`.omp/skills/blog-post`) |
 | forgejo | deleted; the stack is GitHub-only and `flow-review` carries the `gh` mechanics |

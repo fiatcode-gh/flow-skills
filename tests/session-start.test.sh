@@ -10,15 +10,20 @@ if command -v cygpath >/dev/null 2>&1; then root=$(cygpath -m "$root"); fi
 
 contains() { case "$1" in *"$2"*) ;; *) fail "$3: missing $2" ;; esac; }
 
-out=$(WEFT_GRAPH= CLAUDE_PLUGIN_ROOT="$root" sh "$ROOT/claude-code/hooks/session-start.sh")
-contains "$out" '# Flow (flow-skills)' 'unset graph'
-contains "$out" "$root/hooks/flow-context.md" 'unset graph'
-contains "$out" 'Weft: not configured' 'unset graph'
+hook() { env "$@" CLAUDE_PLUGIN_ROOT="$root" sh "$ROOT/claude-code/hooks/session-start.sh"; }
 
-out=$(WEFT_GRAPH=/g WEFT_GRAPH_REPO= CLAUDE_PLUGIN_ROOT="$root" sh "$ROOT/claude-code/hooks/session-start.sh")
-contains "$out" 'local graph at `/g`' 'local graph'
+out=$(hook NOTES_MIRROR= NOTES_MIRROR_REPO=)
+contains "$out" '# Flow (flow-skills)' 'not configured'
+contains "$out" "$root/hooks/flow-context.md" 'not configured'
+contains "$out" 'Notes: not configured' 'not configured'
 
-out=$(WEFT_GRAPH=/g WEFT_GRAPH_REPO=o/r CLAUDE_PLUGIN_ROOT="$root" sh "$ROOT/claude-code/hooks/session-start.sh")
-contains "$out" 'cloud graph `o/r`' 'cloud graph'
+out=$(hook NOTES_MIRROR=/m NOTES_MIRROR_REPO=)
+contains "$out" 'MCP server `silverbullet`' 'local'
+
+out=$(hook NOTES_MIRROR=/m NOTES_MIRROR_REPO=o/r)
+contains "$out" 'cloud session, read-only' 'cloud'
+
+out=$(hook NOTES_MIRROR= NOTES_MIRROR_REPO=o/r)
+contains "$out" 'cloud setup incomplete' 'cloud without mirror'
 
 echo 'ok: session-start hook'
