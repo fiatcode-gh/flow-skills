@@ -1,18 +1,22 @@
 /**
- * flow-skills — OMP AI-memory slicing for the Weft memory hub.
+ * flow-skills — OMP AI-memory slicing for the AI Memory hub in the notes space.
  *
- * Reads `${WEFT_GRAPH}/pages/AI Memory.md` and returns only the page intro,
- * exact Global section, matching project section, and matching harness section.
- * Project lookup follows the main repository across linked worktrees while
- * treating submodules as their own projects. Every I/O/parsing failure degrades
- * to no injected memory rather than breaking OMP startup.
+ * Reads `${NOTES_MIRROR}/AI Memory.md` from the read-only laptop mirror of the
+ * notes space and returns only the page intro, exact Global section, matching
+ * project section, and matching harness section. Project lookup follows the
+ * main repository across linked worktrees while treating submodules as their
+ * own projects. A missing, unreadable or stale mirror becomes a notice for the
+ * session rather than silently dropping the memory or breaking OMP startup.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
 
 /** Header the injected block always carries — identical across harnesses. */
 export const MEMORY_HEADER =
-	"# Stored AI memory (from the weft AI memory hub — weft-memory skill for depth)";
+	"# Stored AI memory (from the AI Memory hub in the notes space — notes-memory skill for depth)";
+
+/** The mirror's timer pulls every 15 minutes; a day without a pull is stale. */
+const STALE_AFTER_MS = 86_400_000;
 
 /** Lowercase, alphanumerics only — so "fruit-tracker" ⇔ "Fruit Tracker". */
 function norm(s: string): string {
@@ -90,21 +94,11 @@ function gitRepoName(startDir: string): string {
 }
 
 /**
- * Project key: $WEFT_PROJECT wins, else the git repo dir name (a linked
+ * Project key: $NOTES_PROJECT wins, else the git repo dir name (a linked
  * worktree resolves to its main repo), else "".
  */
 export function projectKey(cwd: string, env: NodeJS.ProcessEnv): string {
-	return env.WEFT_PROJECT?.trim() || gitRepoName(cwd);
-}
-
-/**
- * Hub path for the given env, or null when $WEFT_GRAPH is unset. Internal:
- * memoryBlock is the only caller, and callers outside this file want the block,
- * not the path.
- */
-function hubPath(env: NodeJS.ProcessEnv): string | null {
-	const graph = env.WEFT_GRAPH?.trim();
-	return graph ? path.join(graph, "pages", "AI Memory.md") : null;
+	return env.NOTES_PROJECT?.trim() || gitRepoName(cwd);
 }
 
 /**
@@ -156,24 +150,68 @@ export function sliceHub(
 }
 
 /**
- * The full injectable block — header plus the project-scoped slice — or null
- * when there is nothing to inject. Null covers every degraded path: $WEFT_GRAPH
- * unset, hub absent, unreadable, or empty after slicing. A missing graph must
- * forgo the baseline, never break the session.
+ * What to inject: the block (header plus the project-scoped slice) and a
+ * notice for the user, either of which may be null.
  */
-export function memoryBlock(
+export type MemoryInjection = { block: string | null; notice: string | null };
+
+function isDirectory(p: string): boolean {
+	try {
+		return fs.statSync(p).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The injection for this session, or null when $NOTES_MIRROR is unset or
+ * blank (notes not configured). Every configured-but-broken path says why in
+ * `notice`: a missing mirror, a directory that is not a clone, a missing or
+ * unreadable hub (no block), or a mirror never pulled or last pulled more than
+ * 24 hours ago (block still injected). A hub that slices to nothing yields
+ * neither. `now` is injectable so the 24 h boundary is testable.
+ */
+export function memoryInjection(
 	env: NodeJS.ProcessEnv,
 	cwd: string,
 	harness: string,
-): string | null {
-	const hub = hubPath(env);
-	if (!hub) return null;
+	now: number = Date.now(),
+): MemoryInjection | null {
+	const mirror = env.NOTES_MIRROR?.trim();
+	if (!mirror) return null;
+	const skipped = (why: string): MemoryInjection => ({
+		block: null,
+		notice: `notes memory not injected: ${why}`,
+	});
+	if (!fs.existsSync(mirror))
+		return skipped(`the mirror ${mirror} does not exist (NOTES_MIRROR)`);
+	if (!isDirectory(path.join(mirror, ".git")))
+		return skipped(`${mirror} is not a git clone`);
+	const hub = path.join(mirror, "AI Memory.md");
 	let content: string;
 	try {
 		content = fs.readFileSync(hub, "utf8");
-	} catch {
-		return null;
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException).code ?? "unknown error";
+		return skipped(
+			code === "ENOENT"
+				? `${mirror} has no "AI Memory.md" page`
+				: `cannot read ${hub} (${code})`,
+		);
 	}
 	const sliced = sliceHub(content, projectKey(cwd, env), harness);
-	return sliced ? `${MEMORY_HEADER}\n\n${sliced}` : null;
+	if (!sliced) return { block: null, notice: null };
+	// `git pull` rewrites FETCH_HEAD on every fetch; a fresh clone has none.
+	let pulledAt: number | null;
+	try {
+		pulledAt = fs.statSync(path.join(mirror, ".git", "FETCH_HEAD")).mtimeMs;
+	} catch {
+		pulledAt = null;
+	}
+	let notice: string | null = null;
+	if (pulledAt === null)
+		notice = `notes memory may be stale: the mirror ${mirror} was never pulled`;
+	else if (now - pulledAt > STALE_AFTER_MS)
+		notice = `notes memory may be stale: the mirror ${mirror} was last pulled ${Math.floor((now - pulledAt) / 3_600_000)} hours ago`;
+	return { block: `${MEMORY_HEADER}\n\n${sliced}`, notice };
 }

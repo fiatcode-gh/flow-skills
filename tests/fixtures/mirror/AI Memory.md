@@ -1,4 +1,4 @@
-AI memory hub — fixture graph for load-ai-memory tests. Not real memories.
+AI memory hub — fixture hub for ai-memory tests. Not real memories.
 
 ## Global — workflow & preferences (apply everywhere, every tool)
 - GLOBAL_MARK always-injected global memory (via [[Site]])
