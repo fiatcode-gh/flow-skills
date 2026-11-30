@@ -16,7 +16,7 @@ Tools are `silverbullet_<tool>` (`help`, `read`, `search`, `write`, `edit`, `lua
 
 Server `https://notes.fiatcode.dev`, MCP server `silverbullet`, space `fiat-codex`. Page names carry no folder prefix: `<Project>`, `<Project> Backlog`, `Journal/YYYY-MM-DD`, `AI Memory`, `AI Memory/<slug>`. A namespace is a folder; an alias is frontmatter `aliases:`.
 
-Notes are configured when `${NOTES_MIRROR}` is set: the path of a read-only clone of `fiat-codex` that the `notes-mirror` user timer pulls. Set it in `~/.config/environment.d/` (the timer and the shell both read it there), clone the repository there, enable `notes-mirror.timer`, then log in again.
+Notes are configured when `${NOTES_MIRROR}` is set: the path of a read-only clone of `fiat-codex` that the `notes-mirror` user timer pulls. Set it in `~/.config/environment.d/` (the timer and the shell both read it there), clone `fiat-codex` to that path, enable `notes-mirror.timer`, then log in again.
 
 ## Block indentation — 2 spaces per nesting level
 
