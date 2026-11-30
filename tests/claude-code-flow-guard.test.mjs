@@ -2173,6 +2173,27 @@ function foreignHost(cwd) {
 	await allowedTool(host, "mcp__x__run", { code: "" });
 }
 
+// S7: SilverBullet's `lua` runs its code on the SilverBullet server, inside the consented space, so it passes by its
+// exact name, one-line or multi-line; a near name with code is still refused, another casing included, and so is a
+// name the allow-list only inherits (`constructor`).
+{
+	const host = secretPlugin({ cwd: foreignRoot("flow-guard-silverbullet-lua-") });
+	await allowedTool(host, "mcp__silverbullet__lua", { code: 'query[[from t = index.tasks() where t.state == "TODO"]]' });
+	await allowedTool(host, "mcp__silverbullet__lua", { code: "local tasks = query[[from t = index.tasks() where t.state == \"TODO\"]]\nreturn #tasks" });
+	for (const tool of ["mcp__silverbullet_lua", "mcp__other__lua", "mcp__silverbullet__lua2", "mcp__SilverBullet__lua", "constructor"]) {
+		await refusedTool(host, tool, { code: "return 1" }, FOREIGN_CODE(tool, "code"));
+	}
+}
+
+// S7: the allow lifts only the code-key refusal: another string in a `lua` call, or a one-line `code` itself, still
+// meets the secret and `.flow/runtime` rules.
+{
+	const host = secretPlugin({ cwd: foreignRoot("flow-guard-silverbullet-lua-paths-") });
+	await refusedSecret(host, "mcp__silverbullet__lua", { code: "return 1", note: ".env" }, ".env");
+	await refusedTool(host, "mcp__silverbullet__lua", { code: "return 1", note: ".flow/runtime/approvals.log" });
+	await refusedTool(host, "mcp__silverbullet__lua", { code: ".flow/runtime/approvals.log" });
+}
+
 // S7: `Workflow` runs an inline script, a script file or a saved workflow, and starts subagents the dispatch gate
 // cannot see, so it is refused by name whatever its input.
 {
