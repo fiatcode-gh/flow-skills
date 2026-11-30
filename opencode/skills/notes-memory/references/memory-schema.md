@@ -72,13 +72,13 @@ Each memory is one top-level bullet, one line, in the user's terse register (see
 ## Graduated page frontmatter
 
 A graduated page starts with three quoted frontmatter keys: `scope` (`global`
-or a project name), `source` and `created` (links):
+or a project name), `source` and `recorded` (links):
 
 ```
 ---
 scope: "global"
 source: "[[Eventur]]"
-created: "[[Journal/2026-09-14]]"
+recorded: "[[Journal/2026-09-14]]"
 ---
 ```
 

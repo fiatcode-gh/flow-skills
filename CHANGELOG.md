@@ -22,7 +22,7 @@ The notes skills now work with the author's SilverBullet notes space through its
 - Claude Code cloud sessions only read the notes: `notes_mirror` clones `NOTES_MIRROR_REPO` into `NOTES_MIRROR`, and every notes write is skipped. It replaces `weft_guard` and `weft_publish`.
 - OMP injects memory from `${NOTES_MIRROR}/AI Memory.md` inside `<notes-memory>`, and shows a notice when the mirror is missing, is not a git clone, has no hub or cannot read it, or was never pulled or last pulled more than 24 hours ago.
 - The Claude Code session-start hook states which notes setup the session has, from `NOTES_MIRROR` and `NOTES_MIRROR_REPO`.
-- A memory page that graduates from the hub starts with frontmatter (`scope`, `source`, `created`).
+- A memory page that graduates from the hub starts with frontmatter (`scope`, `source`, `recorded`).
 
 ### Removed
 - `weft_guard`, `weft_branch` and `weft_publish`, and with them the pre-approved push of the notes graph from a cloud session.
