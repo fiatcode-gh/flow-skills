@@ -107,10 +107,10 @@ Models are chosen per provider. Each `opencode/profiles/<provider>.json` maps ev
 
 The `commandcode` profile uses OpenCode's built-in Command Code provider. Add the key once, in OpenCode: `/connect`, pick Command Code (or, under Other, provider id `commandcode`) and paste it. The key stays in OpenCode's own credential store; no profile or repository file holds it.
 
-The `notes-*` skills use the author's SilverBullet MCP server. Put it in a user-owned file named by `OPENCODE_CONFIG`, then sign in:
+The `notes-*` skills use the author's SilverBullet MCP server. Put it in a user-owned `~/.config/opencode/opencode.jsonc`, beside the linked `opencode.json` (OpenCode loads both, and a profile launch adds its profile on top), then sign in:
 
 ```sh
-# OPENCODE_CONFIG file: {"mcp": {"silverbullet": {"type": "remote", "url": "https://notes.fiatcode.dev/.mcp"}}}
+# ~/.config/opencode/opencode.jsonc: {"mcp": {"silverbullet": {"type": "remote", "url": "https://notes.fiatcode.dev/.mcp"}}}
 opencode mcp auth silverbullet
 ```
 

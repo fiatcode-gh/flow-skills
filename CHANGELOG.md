@@ -2,11 +2,30 @@
 
 Versions follow SemVer as described in the Versioning section of the README.
 
-## Unreleased
+## 3.0.0 — 2026-11-30
+
+The notes skills now work with the author's SilverBullet notes space through its MCP server: every read and write goes through the `silverbullet` tools, and the only local copy is a read-only mirror that OMP reads memory from.
+
+### Breaking: action needed
+- Set `NOTES_MIRROR` to a read-only clone of the notes repository that a timer keeps pulled. Drop `WEFT_GRAPH` and `WEFT_PROJECT`; `NOTES_PROJECT` replaces `WEFT_PROJECT`.
+- Add the `silverbullet` MCP server and sign in, consenting only to the `fiat-codex` space: in each OMP profile's `mcp.json` (see `omp/mcp.example.json`), then `/mcp reauth silverbullet`; in Claude Code with `claude mcp add --transport http --scope user silverbullet https://notes.fiatcode.dev/.mcp`, then `/mcp`; in OpenCode in a user-owned `~/.config/opencode/opencode.jsonc` beside the linked `opencode.json`, then `opencode mcp auth silverbullet`.
+- Claude Code: run `claude plugin marketplace update flow-skills`, then `claude plugin update fiatcode@flow-skills`, and restart.
+- Claude Code cloud environments: replace `WEFT_GRAPH` and `WEFT_GRAPH_REPO` with `NOTES_MIRROR` and `NOTES_MIRROR_REPO`.
+- Open WebUI: re-import `open-webui/system-prompt.md`.
 
 ### Added
 - The repository is licensed under MIT (`LICENSE`), so anyone may use, change and port it; the Claude Code plugin declares `"license": "MIT"`. The README is rewritten for visitors: what Flow is and why, what a session looks like, install per harness, and which parts are personal to the author and how to adapt them.
 - Claude Code: the guard lets SilverBullet's MCP `lua` tool (`mcp__silverbullet__lua`) run, so agents can query a SilverBullet space as they already could in OMP. Its Lua runs on the SilverBullet server, which the guard cannot see into; what it may do there is set on the server (spaces consented, Runtime API, shell access). The allow matches only a server named `silverbullet` in the client config; the call's single-line strings still meet the secret-file and `.flow/runtime` checks, and every other tool that runs code stays refused. Claude Code still asks before the call unless your settings allow it. Why, and the risks weighed, in `docs/decisions/silverbullet-lua-guard.md`.
+
+### Changed
+- `weft-worklog`, `weft-memory` and `weft-maintenance` are now `notes-worklog`, `notes-memory` and `notes-maintenance`, in OMP, Claude Code and OpenCode. They read and write only through the `silverbullet` MCP tools, never a file on the laptop.
+- Claude Code cloud sessions only read the notes: `notes_mirror` clones `NOTES_MIRROR_REPO` into `NOTES_MIRROR`, and every notes write is skipped. It replaces `weft_guard` and `weft_publish`.
+- OMP injects memory from `${NOTES_MIRROR}/AI Memory.md` inside `<notes-memory>`, and shows a notice when the mirror is missing, is not a git clone, has no hub or cannot read it, or was never pulled or last pulled more than 24 hours ago.
+- The Claude Code session-start hook states which notes setup the session has, from `NOTES_MIRROR` and `NOTES_MIRROR_REPO`.
+- A memory page that graduates from the hub starts with frontmatter (`scope`, `source`, `created`).
+
+### Removed
+- `weft_guard`, `weft_branch` and `weft_publish`, and with them the pre-approved push of the notes graph from a cloud session.
 
 ### Fixed
 - OpenCode: `flow-opencode doctor` reports the main-model SKIP that names the OpenCode version only when the profile's own server answered `model.default` with null data. A profile server that reports no listening URL, a `model.default` call on it that fails, and an answer that is neither a model nor null are now each a FAIL naming that cause.
