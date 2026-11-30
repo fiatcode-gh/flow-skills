@@ -3,14 +3,15 @@
  *
  * Invariant: `Workflow` is refused by name, since it runs scripts and starts subagents the guard cannot inspect. A tool
  * in `UNJUDGED_TOOLS` is left to its own rule or opens no file the model names. Every other tool is judged by its
- * input: a code key that carries code refuses the call, because the guard cannot read code it does not run; then every
- * key and every value anywhere in the input that is a single-line string is judged as a path. A string that is one line
- * once its surrounding whitespace is trimmed is judged trimmed too, and a `file:` URI (with or without `//`) by its
- * decoded path. The secret-file rule refuses one that names a credentials file existing under the session directory or
- * the repository root, and the `.flow/runtime` rule refuses one that lands there or cannot be resolved, so a path the
- * file tools are refused cannot reach another tool. Strings are judged by value rather than by key name because MCP
- * tools name files under keys no list foresees (`source`, `destination`, `pathInProject`, `uri`), and sometimes as
- * keys; a multi-line string is content, not a path, and is not judged.
+ * input: a code key that carries code refuses the call, because the guard cannot read code it does not run, unless the
+ * tool is in `CODE_TOOL_ALLOW`, whose code runs off this host; then every key and every value anywhere in the input that
+ * is a single-line string is judged as a path. A string that is one line once its surrounding whitespace is trimmed is
+ * judged trimmed too, and a `file:` URI (with or without `//`) by its decoded path. The secret-file rule refuses one
+ * that names a credentials file existing under the session directory or the repository root, and the `.flow/runtime`
+ * rule refuses one that lands there or cannot be resolved, so a path the file tools are refused cannot reach another
+ * tool. Strings are judged by value rather than by key name because MCP tools name files under keys no list foresees
+ * (`source`, `destination`, `pathInProject`, `uri`), and sometimes as keys; a multi-line string is content, not a path,
+ * and is not judged.
  * `shellCommand` is the one answer to which tools run a shell, so the secret, runtime and publication rules cannot
  * disagree on it.
  */
@@ -46,7 +47,11 @@ const WORKFLOW_REFUSAL =
 const SHELL_TOOLS: Record<string, true> = { Bash: true, PowerShell: true, Monitor: true };
 
 // A tool that runs code and may still pass, mapped to the reason it is safe. A tool is added only with its reason.
-const CODE_TOOL_ALLOW: Record<string, string> = {};
+const CODE_TOOL_ALLOW: Record<string, string> = {
+	// Matched by exact name, so the allow holds only while the client config names the server `silverbullet`.
+	mcp__silverbullet__lua:
+		"the Lua runs on the SilverBullet server, inside the space the user consented to, not on this host, so the guard's host checks have nothing to inspect; containment is the server's job",
+};
 
 // Keys compared lower-cased with `-` and `_` removed, so `command`, `Command` and `com-mand` are one key.
 const CODE_KEYS: Record<string, true> = { command: true, script: true, code: true };

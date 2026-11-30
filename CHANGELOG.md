@@ -6,6 +6,7 @@ Versions follow SemVer as described in the Versioning section of the README.
 
 ### Added
 - The repository is licensed under MIT (`LICENSE`), so anyone may use, change and port it; the Claude Code plugin declares `"license": "MIT"`. The README is rewritten for visitors: what Flow is and why, what a session looks like, install per harness, and which parts are personal to the author and how to adapt them.
+- Claude Code: the guard lets SilverBullet's MCP `lua` tool (`mcp__silverbullet__lua`) run, so agents can query a SilverBullet space as they already could in OMP. Its Lua runs on the SilverBullet server, which the guard cannot see into; what it may do there is set on the server (spaces consented, Runtime API, shell access). The allow matches only a server named `silverbullet` in the client config; the call's single-line strings still meet the secret-file and `.flow/runtime` checks, and every other tool that runs code stays refused. Claude Code still asks before the call unless your settings allow it. Why, and the risks weighed, in `docs/decisions/silverbullet-lua-guard.md`.
 
 ### Fixed
 - OpenCode: `flow-opencode doctor` reports the main-model SKIP that names the OpenCode version only when the profile's own server answered `model.default` with null data. A profile server that reports no listening URL, a `model.default` call on it that fails, and an answer that is neither a model nor null are now each a FAIL naming that cause.
