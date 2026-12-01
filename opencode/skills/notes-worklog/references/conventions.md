@@ -10,7 +10,7 @@ Every read and write goes through the MCP tools. The server commits each edit an
 
 Call the MCP `help` tool first. Continue only when it succeeds and lists the space `fiat-codex`. Otherwise stop with one line: `not configured`, `sign-in needed` or `server error: <message>`.
 
-Tools are `silverbullet_<tool>` (`help`, `read`, `search`, `write`, `edit`, `lua`). Copy parameter names from each tool's schema.
+Tools run inside Code Mode's `execute` as `tools.silverbullet.<tool>` (`help`, `read`, `search`, `write`, `edit`, `lua`). Copy parameter names from each tool's schema.
 
 ## Notes space
 
