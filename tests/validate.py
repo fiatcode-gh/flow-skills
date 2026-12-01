@@ -394,6 +394,21 @@ if 'for ordinary work, the main session may code' in agents_md.lower():
 notes_worklog=(ROOT/'omp/skills/notes-worklog/SKILL.md').read_text()
 for required in ['## Mode A — query open work', '## Mode B — log completed work', '## Mode C — Flow lifecycle', '**Before work**', '**After work**', '**PR reviewer ownership exception**', '`references/conventions.md`', '`references/voice.md`', '`references/page-archetypes.md`']:
     if required not in notes_worklog: err(f'notes-worklog missing machine-read marker or pointer target: {required!r}')
+# notes-worklog carries the worklog rules in every port; a port differs from OMP only by these harness mechanics.
+NOTES_WORKLOG_PORT_SUBSTITUTIONS={
+    'claude-code': [
+        ('PR-review rule in `AGENTS.md` (Notes section)', 'PR-review rule in the Flow instructions (Notes)'),
+        ('## Mode A — query open work', '## Cloud sessions\n\nWhen `NOTES_MIRROR_REPO` is set, follow Cloud sessions in `references/conventions.md`: read the mirror, skip each write.\n\n## Mode A — query open work'),
+    ],
+    'opencode': [],
+}
+for _port,_substitutions in NOTES_WORKLOG_PORT_SUBSTITUTIONS.items():
+    _expected=notes_worklog
+    for _source,_target in _substitutions:
+        if _source not in _expected: err(f'tests/validate.py: notes-worklog substitution source missing from OMP: {_source!r}')
+        _expected=_expected.replace(_source,_target,1)
+    _port_path=ROOT/_port/'skills/notes-worklog/SKILL.md'
+    if not _port_path.exists() or _port_path.read_text()!=_expected: err(f'{_port}/skills/notes-worklog/SKILL.md: drifted from omp/skills/notes-worklog/SKILL.md beyond its harness differences')
 
 
 # The notes reference copies are deliberately duplicated per skill; they must stay byte-identical.

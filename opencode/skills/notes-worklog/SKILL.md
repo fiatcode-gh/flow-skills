@@ -14,12 +14,23 @@ Before any operation, run the notes guard in `references/conventions.md`; stop o
 Run `lua` with exactly:
 
 ```lua
-local rows = {} for _, t in ipairs(openWork.items()) do table.insert(rows, {page = t.page, state = t.state, text = t.text, pos = t.range and t.range[1] or t.pos}) end return rows
+local items = openWork.items() local hints = openWork.hints(items) local rows = {} for _, t in ipairs(items) do local h = hints[t.ref] table.insert(rows, {page = t.page, state = t.state, text = t.text, pos = t.range and t.range[1] or t.pos, stale = h and h.staleRule}) end return rows
 ```
 
-Open work: every `[ ]` (on a journal the user's agenda, on `<Project> Backlog` a parked idea) and `[/]` (in progress; stray when no session owns it) outside `Library/`. Filter rows by page/text to the user's topic or the session's project; for a journal row without the project link, `read` the journal for its `## [[Project]]` heading. Keep the original text; group by source, recent-first. Stale hint: a journal `[ ]` older than 60 days; a triage signal, not deletion advice.
+Open work: every `[ ]` (on a journal the user's agenda, on `<Project> Backlog` a parked idea) and `[/]` (work in progress) outside `Library/`. Filter rows by page/text to the user's topic or the session's project; for a journal row without the project link, `read` the journal for its `## [[Project]]` heading. Keep the original text; group by source, recent-first. A row's `stale` names a triage hint, never a reason to change the item: a journal `[ ]` older than 60 days, or a stray `[/]` (Lifecycle 5).
 
-Query mode is read-only: mutate only when the user asks or for Mode C's owned items, never merely similar results. Follow-ons: mark done → `[x]`, add result context; cancel → `[-]`; pull into today → a fresh `- [ ]` in today's journal, source intact unless moving; promote to a page → confirm the page first.
+Query mode is read-only: mutate only when the user asks or for Mode C's owned items, never merely similar results. Every change follows Lifecycle; promote to a page → confirm the page first.
+
+## Lifecycle
+
+Each piece of work has one open item, on the journal day it started (its origin day), and one place for its detail.
+
+1. **Close.** On the origin day, mark the item `[x]` in place, with the detail under it. On a later day, write the `[x]` headline with all detail on that day (Mode B), then change the origin item to `[x] <original text> → [[Journal/<that day>]]`, with no new detail. This holds for an old journal `[ ]` too. Cancel the same way with `[-]`: the `[-]` headline says why in one sub-bullet.
+2. **Progress in between.** Log a step finished on a day in between as a normal `[x]` entry on that day that links `[[Journal/<origin day>]]`. Never open a second `[/]`.
+3. **Unfinished new work.** At session end, write started work that has no item yet as `[/] <text>` on today's journal, with a resume pointer: a checkpoint path, PR, branch or ClickUp task.
+4. **Waiting.** Start the text of a blocked `[/]` with `waiting on <who/what>:`, for example `[/] waiting on Var-J's review: bump …`. Remove the prefix when the block clears.
+5. **Ownership.** A `[/]` is the user's work in progress across sessions. A session that resumes the work adopts the existing item and never writes a new one. A `[/]` is stray when neither its origin day nor a later journal page that links the origin day is within the last 14 days.
+6. **Starting backlog work.** Cut the `[ ]` line from `<Project> Backlog` and write `[/] <text> (from [[<Project> Backlog]])` on today's journal. Add nothing to a backlog's `## Done` section; leave existing ones as they are.
 
 ## Mode B — log completed work
 
@@ -44,14 +55,15 @@ When notes are configured, substantive Flow work invokes this mode automatically
 
 1. Query scoped open work (Mode A).
 2. Record exact source items that genuinely match the work. Similar results are context only.
-3. If the session takes ownership of an existing `[ ]`, flip that exact item to `[/]` when action begins (`edit` the exact whole line). Recon, discussion or someone else's responsibility is not ownership.
+3. If the session takes ownership of an existing `[ ]`, flip that exact item to `[/]` when action begins (`edit` the exact whole line); a backlog `[ ]` moves instead (Lifecycle 6). Adopt an existing `[/]` as it is (Lifecycle 5). Recon, discussion or someone else's responsibility is not ownership.
 
 **After work**
 
 1. Re-query the same scope before mutating notes.
-2. For exact items this session owned: completed → `[x]` plus brief result context; still active → keep `[/]`; incomplete and no longer active → back to `[ ]`.
-3. Log substantive completed work using Mode B automatically.
-4. Propose follow-ups per Mode B.
+2. For exact items this session owned: completed or cancelled → Lifecycle 1; still active → keep `[/]` (Lifecycle 4 when blocked); incomplete and no longer active → back to `[ ]`.
+3. Started work with no item that is still unfinished → Lifecycle 3.
+4. Log substantive completed work using Mode B automatically. An item closed in place is already its entry.
+5. Propose follow-ups per Mode B.
 
 **PR reviewer ownership exception**
 
