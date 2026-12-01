@@ -2,6 +2,23 @@
 
 Versions follow SemVer as described in the Versioning section of the README.
 
+## 4.0.0 — 2026-12-01
+
+The notes space now has four task states, each one character: `[ ]` open, `[/]` in progress, `[x]` done and `[-]` cancelled. Every harness reads and writes only those.
+
+### Breaking: action needed
+- Your notes space must use the four markers. Change `[TODO]` to `[ ]`, `[DOING]` to `[/]`, and `[CANCELLED]` and `[DECLINED]` to `[-]`; turn `[PARKED]` items into plain bullets under a `## Parked` heading on their backlog page. The skills no longer find or write `[TODO]`, `[DOING]`, `[LATER]`, `[WAITING]`, `[NOW]`, `[PARKED]`, `[DECLINED]` or `[CANCELLED]`. The author's space is migrated separately.
+- Claude Code: run `claude plugin marketplace update flow-skills`, then `claude plugin update fiatcode@flow-skills`, and restart.
+- Open WebUI: re-import `open-webui/system-prompt.md`.
+
+### Changed
+- `notes-worklog`, in OMP, Claude Code and OpenCode: open work is every `[ ]` and `[/]` task outside `Library/`. On a journal a `[ ]` is the user's agenda; on a `<Project> Backlog` page it is a parked idea. A `[/]` that no session owns is stray.
+- The stale hint is a journal `[ ]` older than 60 days. The 180-day hint for `[LATER]` is gone with that state.
+- Follow-ups are `- [ ]`, in the journal or on the backlog page; when each is proposed does not change. Mode C turns an owned `[ ]` into `[/]` when work starts, then `[x]` when done, or back to `[ ]` when it stops unfinished. Cancelling writes `[-]`.
+- Claude Code cloud sessions find open work by grepping the mirror for `- [ ]` and `- [/]`.
+- The Open WebUI prompt describes the notes as the SilverBullet space `fiatcode-gh/fiat-codex` read through GitHub, with the four markers.
+- `tests/validate.py` fails when a notes skill, a Notes rule or the Open WebUI prompt offers a retired state as a marker.
+
 ## 3.0.0 — 2026-12-01
 
 The notes skills now work with the author's SilverBullet notes space through its MCP server: every read and write goes through the `silverbullet` tools, and the only local copy is a read-only mirror that OMP reads memory from.

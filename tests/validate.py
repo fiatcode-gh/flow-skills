@@ -184,8 +184,8 @@ EXCLUSIVE={
     'a validated external bundle may already contain': {'omp/skills/flow-planning/SKILL.md'},
     'refine only the missing how': {'omp/skills/flow-planning/SKILL.md'},
     'cor and crf always for the initial coherent change review': {'omp/skills/flow-review/SKILL.md'},
-    'flip that exact item to `[doing]`': {'omp/skills/notes-worklog/SKILL.md'},
-    'restore the prior': {'omp/skills/notes-worklog/SKILL.md'},
+    'flip that exact item to `[/]`': {'omp/skills/notes-worklog/SKILL.md'},
+    'no longer active → back to `[ ]`': {'omp/skills/notes-worklog/SKILL.md'},
     'the code belongs to its author': {'omp/AGENTS.md'},
     'force-pushes': {'omp/rules/flow-safety.md'},
     'generic safety wrapper': {'omp/rules/flow-safety.md'},
@@ -403,6 +403,20 @@ for other,names in [('notes-memory',['conventions.md','voice.md']),('notes-maint
         a=notes_master/name; b=ROOT/'omp/skills'/other/'references'/name
         if not b.exists(): err(f'missing notes reference copy: {rel(b)}'); continue
         if a.read_bytes()!=b.read_bytes(): err(f'notes reference copies differ: {rel(a)} vs {rel(b)}')
+
+# The notes space has four task states: `[ ]` open, `[/]` in progress, `[x]` done, `[-]` cancelled. No notes skill,
+# Notes rule or prompt may offer a retired state as a marker to write, and none of those or the tests may query one.
+_retired='TODO|DOING|LATER|WAITING|NOW|PARKED|DECLINED|CANCELL?ED'
+RETIRED_TASK_MARKER=re.compile(rf'\[(?:{_retired})\]',re.I)
+RETIRED_TASK_QUERY=re.compile(rf'state\s*==\s*\\?["\'](?:{_retired})\\?["\']',re.I)
+_task_state_surfaces=[p for h in ('omp','claude-code','opencode') for p in sorted((ROOT/h/'skills').glob('notes-*/**/*.md'))]
+_task_state_surfaces+=[ROOT/p for p in ('omp/AGENTS.md','opencode/AGENTS.md','claude-code/hooks/flow-context.md','open-webui/system-prompt.md','docs/PRINCIPLES.md')]
+_task_state_tests=[p for p in sorted((ROOT/'tests').rglob('*')) if p.suffix in ('.mjs','.py','.json','.sh','.ps1')]
+for p,patterns in [(p,(RETIRED_TASK_MARKER,RETIRED_TASK_QUERY)) for p in _task_state_surfaces]+[(p,(RETIRED_TASK_QUERY,)) for p in _task_state_tests]:
+    for n,line in enumerate(p.read_text().splitlines(),1):
+        for pattern in patterns:
+            for m in pattern.finditer(line):
+                err(f'{rel(p)}:{n}: retired task state {m.group(0)}; the markers are [ ], [/], [x] and [-]')
 
 # Asset references in a SKILL.md resolve from the skill directory; in references/*.md from the reference
 # directory or the skill directory.
