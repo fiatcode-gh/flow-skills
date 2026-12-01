@@ -2,7 +2,7 @@
 
 Versions follow SemVer as described in the Versioning section of the README.
 
-## 3.0.0 — 2026-11-30
+## 3.0.0 — 2026-12-01
 
 The notes skills now work with the author's SilverBullet notes space through its MCP server: every read and write goes through the `silverbullet` tools, and the only local copy is a read-only mirror that OMP reads memory from.
 
