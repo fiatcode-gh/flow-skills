@@ -1,0 +1,25 @@
+// Example only: OpenCode keeps MCP servers in its own user config, never in this repository. Copy this file to
+// ~/.config/opencode/opencode.jsonc, beside the linked opencode.json (OpenCode loads both, and a profile launch adds
+// its profile on top). Context7 reads its key from CONTEXT7_API_KEY in the environment OpenCode starts from, so the
+// file holds no secret. Do not use `opencode mcp add --global`: with both files present it writes opencode.json,
+// which links into this repository. Keep the server set equal to omp/mcp.example.json and claude-code/mcp.example.json.
+{
+	"$schema": "https://opencode.ai/config.json",
+	"mcp": {
+		"servers": {
+			"context7": {
+				"type": "local",
+				"command": ["npx", "-y", "@upstash/context7-mcp"],
+				"environment": { "CONTEXT7_API_KEY": "{env:CONTEXT7_API_KEY}" }
+			},
+			"codebase-memory": {
+				"type": "local",
+				"command": ["codebase-memory-mcp"]
+			},
+			"silverbullet": {
+				"type": "remote",
+				"url": "https://notes.fiatcode.dev/.mcp"
+			}
+		}
+	}
+}

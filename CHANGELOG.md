@@ -8,7 +8,7 @@ The notes skills now work with the author's SilverBullet notes space through its
 
 ### Breaking: action needed
 - Set `NOTES_MIRROR` to a read-only clone of the notes repository that a timer keeps pulled. Drop `WEFT_GRAPH` and `WEFT_PROJECT`; `NOTES_PROJECT` replaces `WEFT_PROJECT`.
-- Add the `silverbullet` MCP server and sign in, consenting only to the `fiat-codex` space: in each OMP profile's `mcp.json` (see `omp/mcp.example.json`), then `/mcp reauth silverbullet`; in Claude Code with `claude mcp add --transport http --scope user silverbullet https://notes.fiatcode.dev/.mcp`, then `/mcp`; in OpenCode in a user-owned `~/.config/opencode/opencode.jsonc` beside the linked `opencode.json`, then `opencode mcp auth silverbullet`.
+- Add the `silverbullet` MCP server in each harness's own config and sign in, consenting only to the `fiat-codex` space. The repository ships one example per harness, all with the same servers (Context7, `codebase-memory`, `silverbullet`): OMP, copy `omp/mcp.example.json` into each profile's `mcp.json`, then `/mcp reauth silverbullet`; Claude Code, add the servers of `claude-code/mcp.example.json` at user scope with `claude mcp add-json --scope user`, then `/mcp`; OpenCode, copy `opencode/mcp.example.jsonc` to a user-owned `~/.config/opencode/opencode.jsonc` beside the linked `opencode.json`, then `opencode mcp auth silverbullet`.
 - Claude Code: run `claude plugin marketplace update flow-skills`, then `claude plugin update fiatcode@flow-skills`, and restart.
 - Claude Code cloud environments: replace `WEFT_GRAPH` and `WEFT_GRAPH_REPO` with `NOTES_MIRROR` and `NOTES_MIRROR_REPO`.
 - Open WebUI: re-import `open-webui/system-prompt.md`.

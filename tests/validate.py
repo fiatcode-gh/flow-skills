@@ -896,7 +896,8 @@ OPORT_READ_CASES=[(path,'deny') for path in (
     'sites/app.example.com/.env','conf.sample.d/id_rsa',
 )]+[(path,'allow') for path in (
     '.env.example','app/.env.sample','config/credentials.example.json','secrets/credentials.sample.yml',
-    'keys/id_rsa.pub','omp/mcp.example.json','README.md','src/auth/credentials.ts',
+    'keys/id_rsa.pub','omp/mcp.example.json','claude-code/mcp.example.json','opencode/mcp.example.jsonc',
+    'README.md','src/auth/credentials.ts',
 )]
 for path,wanted in OPORT_READ_CASES:
     effect=oport_read_effect(path)
@@ -1104,6 +1105,22 @@ if version_path.exists():
             for doctor_cmd in [ROOT/'omp/bin/flow-omp.ps1',ROOT/'opencode/bin/flow-opencode.ps1']:
                 first=subprocess.run([pwsh,'-NoProfile','-ExecutionPolicy','Bypass','-File',str(doctor_cmd),'doctor'],env=env,capture_output=True).stdout.split(os.linesep.encode(),1)[0].decode(errors='replace')
                 if first!=f'flow-skills {version}': err(f'{rel(doctor_cmd)}: doctor must print "flow-skills {version}" first, got {first!r}')
+
+# Each harness owns its MCP config; the repository ships one example per harness, and all three must name the same
+# servers, so a server added for one harness is not silently missing from the others. The OpenCode example is JSONC
+# with whole-line `//` comments only.
+MCP_EXAMPLES={'omp/mcp.example.json':('mcpServers',),'claude-code/mcp.example.json':('mcpServers',),'opencode/mcp.example.jsonc':('mcp','servers')}
+mcp_servers={}
+for example,keys in MCP_EXAMPLES.items():
+    try:
+        data=json.loads('\n'.join(l for l in (ROOT/example).read_text().splitlines() if not l.lstrip().startswith('//')))
+        for k in keys: data=data[k]
+        mcp_servers[example]=data
+    except (OSError,ValueError,KeyError,TypeError) as e: err(f'{example}: unreadable MCP example ({e})')
+if len({frozenset(s) for s in mcp_servers.values()})>1:
+    err('MCP examples name different servers: '+'; '.join(f'{p} {sorted(s)}' for p,s in mcp_servers.items()))
+if len({s.get('silverbullet',{}).get('url') for s in mcp_servers.values()})>1:
+    err('MCP examples give silverbullet different urls')
 
 if errors:
     print('\n'.join('FAIL: '+e for e in errors)); sys.exit(1)

@@ -64,7 +64,7 @@ omp --profile anthropic        # or openai-codex, commandcode
 
 The installer links `AGENTS.md`, `rules/`, `agents/`, `skills/`, `extensions/`, `lib/` and the profile's `config.yml` into each of the three profiles, and `keybindings.yml` into the shared agent directory. `omp/profiles/<name>/config.yml` is the source of truth: OMP's settings screen writes through the link into this repository, so review those edits with `git diff`. An existing real `config.yml` is replaced only when it is identical to the template; otherwise the installer warns and exits non-zero. See `docs/MIGRATION.md`.
 
-**MCP servers.** The installer never touches `mcp.json`, because it holds credentials. Copy the template into each profile and add the Context7 key:
+**MCP servers.** Each harness owns its MCP servers in its own user config; the repository ships only examples, never a live config, and no installer writes one, because it holds credentials. The three examples (`omp/mcp.example.json`, `claude-code/mcp.example.json`, `opencode/mcp.example.jsonc`) list the same servers. For OMP, copy the template into each profile (a copy, not a link) and add the Context7 key:
 
 ```sh
 for p in openai-codex anthropic commandcode; do
@@ -83,11 +83,17 @@ claude plugin install fiatcode@flow-skills
 
 The plugin namespaces its parts: skills are `fiatcode:<skill>`, agents `fiatcode:<agent>`. A session-start hook prints a short core and points at the full instructions. The plugin ships a hooks module that enforces the Flow gates: approvals go through the plugin's own dialog, and a dispatch without a current approval is refused. It needs Claude Code 2.1.299 or later, and cloud sessions install the plugin from the environment's setup script; see `docs/EXTERNAL-INTEROP.md`.
 
-The `notes-*` skills use the author's SilverBullet MCP server. Add it once, then sign in with `/mcp` → `silverbullet` → Authenticate, consenting only to the `fiat-codex` space:
+The `notes-*` skills use the author's SilverBullet MCP server. Claude Code keeps MCP servers in its own user config, not in the plugin. `claude-code/mcp.example.json` lists the same servers as the OMP template: replace the Context7 key in a scratch copy, add each server at user scope, then delete the copy and sign in with `/mcp` → `silverbullet` → Authenticate, consenting only to the `fiat-codex` space:
 
 ```sh
-claude mcp add --transport http --scope user silverbullet https://notes.fiatcode.dev/.mcp
+t=$(mktemp) && cp claude-code/mcp.example.json "$t"   # then put your Context7 key into "$t"
+for n in $(jq -r '.mcpServers | keys[]' "$t"); do
+  claude mcp add-json --scope user "$n" "$(jq -c --arg n "$n" '.mcpServers[$n]' "$t")"
+done
+rm "$t"
 ```
+
+For SilverBullet alone: `claude mcp add --transport http --scope user silverbullet https://notes.fiatcode.dev/.mcp`.
 
 ### OpenCode
 
@@ -107,12 +113,14 @@ Models are chosen per provider. Each `opencode/profiles/<provider>.json` maps ev
 
 The `commandcode` profile uses OpenCode's built-in Command Code provider. Add the key once, in OpenCode: `/connect`, pick Command Code (or, under Other, provider id `commandcode`) and paste it. The key stays in OpenCode's own credential store; no profile or repository file holds it.
 
-The `notes-*` skills use the author's SilverBullet MCP server. Put it in a user-owned `~/.config/opencode/opencode.jsonc`, beside the linked `opencode.json` (OpenCode loads both, and a profile launch adds its profile on top), then sign in:
+The `notes-*` skills use the author's SilverBullet MCP server. OpenCode keeps MCP servers in its own user config: copy `opencode/mcp.example.jsonc` to `~/.config/opencode/opencode.jsonc`, beside the linked `opencode.json` (OpenCode loads both, and a profile launch adds its profile on top), set `CONTEXT7_API_KEY` in the environment OpenCode starts from, then sign in:
 
 ```sh
-# ~/.config/opencode/opencode.jsonc: {"mcp": {"silverbullet": {"type": "remote", "url": "https://notes.fiatcode.dev/.mcp"}}}
+cp opencode/mcp.example.jsonc ~/.config/opencode/opencode.jsonc
 opencode mcp auth silverbullet
 ```
+
+Do not add servers with `opencode mcp add --global`: when both files exist it writes `opencode.json`, which links into this repository. `opencode mcp list` right after a server starts can print `No MCP servers configured` before the servers have loaded; `oc <profile> mcp list` always starts a fresh private server, so it hits this every time. Check a running session instead.
 
 A profile launch runs a private server (`--standalone`) because the background service ignores per-launch config; plain `opencode` uses the base config. OpenCode also scans other tools' global skill folders; the installer reports any same-named copy there so it does not drift. Details: `docs/decisions/opencode-port.md`.
 
@@ -210,14 +218,15 @@ omp/                          OMP: the canonical doctrine and its setup
   agents/  skills/            task agents and skills
   extensions/  lib/           OMP extensions (flow_gate, evidence guard, credentials guard, AI memory) and support code
   profiles/<name>/config.yml  per-provider model roles and bash approval prompts
-  keybindings.yml  TITLE_SYSTEM.md  mcp.example.json
+  keybindings.yml  TITLE_SYSTEM.md  mcp.example.json (example only)
   bin/flow-omp                install / verify / doctor
   bin/flow-omp.ps1            the same for Windows (PowerShell 7)
   bin/flow-sessions           list and render OMP sessions for field-trial audits
-claude-code/                  Claude Code plugin: skills, agents, session-start hook, hooks module
+claude-code/                  Claude Code plugin: skills, agents, session-start hook, hooks module;
+                              mcp.example.json (example only)
 opencode/                     OpenCode port: AGENTS.md, skills, agents, base config,
                               plugins/flow-guard, profiles/<provider>.json,
-                              bin/flow-opencode, bin/flow-opencode.ps1
+                              bin/flow-opencode, bin/flow-opencode.ps1, mcp.example.jsonc (example only)
 open-webui/                   system prompt and design/planning/review/handoff prompts
 .claude-plugin/marketplace.json   makes this repository a Claude Code marketplace
 VERSION  CHANGELOG.md         the repository's one SemVer version and its release notes
