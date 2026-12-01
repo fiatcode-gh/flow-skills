@@ -16,7 +16,7 @@ With four task states in place, the same piece of work still showed up as severa
 - **`Library/Open Work` in the space is the one home of the worklog's date, stale and waiting rules** (`openWork.hints`, `openWork.isWaiting`, `openWork.staleRule`). The dashboard and the agents' Mode A query read them. The dashboard is a view and owns no rule.
 - **The Notes lines in all three harnesses query open `[ ]` and `[/]` items,** no longer "stray `[/]`" ones.
 - **`tests/validate.py` fails when a port's `notes-worklog` differs from OMP's beyond its harness differences.** The three `notes-worklog` caps went from 4096 to 6144 bytes with the author's agreement.
-- **The dashboard in the space splits In progress into active and Waiting.** A stray `[/]` gets the stale marker, and a Done this week card counts this week's journal `[x]` minus origin pointers. The card filter now uses classes instead of `:has()` inside `:has()`, which the browser rejected, so the old filter never hid anything. The `SilverBullet Backlog` item for the WAITING and LATER sections moved to the journal when the work started and closed with it, on the same day; LATER was dropped with the state in 4.0.0.
+- **The dashboard in the space splits In progress into active and Waiting.** A stray `[/]` gets the stale marker, and a Done this week card counts this week's journal `[x]` minus origin pointers. The cards are counts only, and Now sits directly under them, grouped by state inside each project: In progress, Waiting, To do. Projects shows each project's status counts (to do, in progress, waiting, done, backlog) ordered by last worked. The dashboard says "to do" and "backlog" for open journal and Backlog items. The `SilverBullet Backlog` item for the WAITING and LATER sections moved to the journal when the work started and closed with it, on the same day; LATER was dropped with the state in 4.0.0.
 - **The space was migrated in one pass over the open items on the day of the change.** Nothing needed to change: the gossip-pins item had closed, and no open `[/]` was blocked.
 
 ## Rejected
@@ -25,6 +25,8 @@ With four task states in place, the same piece of work still showed up as severa
 - A `WAITING` state, or any fifth state.
 - Copying an item into today and keeping the source ("pull into today"): open work would list the work twice.
 - A `[/]` that never goes stale.
+- Cards as Now filters: Now sat below the fold, so a click changed nothing visible.
+- Unlabeled backlog bars per project: they read as progress.
 
 ## Open
 
