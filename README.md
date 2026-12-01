@@ -64,7 +64,7 @@ omp --profile anthropic        # or openai-codex, commandcode
 
 The installer links `AGENTS.md`, `rules/`, `agents/`, `skills/`, `extensions/`, `lib/` and the profile's `config.yml` into each of the three profiles, and `keybindings.yml` into the shared agent directory. `omp/profiles/<name>/config.yml` is the source of truth: OMP's settings screen writes through the link into this repository, so review those edits with `git diff`. An existing real `config.yml` is replaced only when it is identical to the template; otherwise the installer warns and exits non-zero. See `docs/MIGRATION.md`.
 
-**MCP servers.** The installer never touches `mcp.json`, because it holds credentials. Copy the template into each profile and add the Context7 key:
+**MCP servers.** Each harness owns its MCP servers in its own user config; the repository ships only examples, never a live config, and no installer writes one, because it holds credentials. The three examples (`omp/mcp.example.json`, `claude-code/mcp.example.json`, `opencode/mcp.example.jsonc`) list the same servers. For OMP, copy the template into each profile (a copy, not a link) and add the Context7 key:
 
 ```sh
 for p in openai-codex anthropic commandcode; do
@@ -72,7 +72,7 @@ for p in openai-codex anthropic commandcode; do
 done
 ```
 
-The template configures [`codebase-memory-mcp`](https://github.com/DeusData/codebase-memory-mcp) (code graph lookups) and Context7 (library docs). Without them the doctrine falls back to `grep`, `glob` and upstream documentation. The author configures ClickUp per work repository as an untracked `<repo>/.omp/mcp.json`; OMP reads project MCP config only from the launch directory.
+The template configures [`codebase-memory-mcp`](https://github.com/DeusData/codebase-memory-mcp) (code graph lookups), Context7 (library docs) and `silverbullet` (the author's notes space, used by the `notes-*` skills). Without the first two the doctrine falls back to `grep`, `glob` and upstream documentation. Sign in to `silverbullet` once per profile with `omp --profile <name>` (`/mcp reauth silverbullet`) and consent only to the `fiat-codex` space. The author configures ClickUp per work repository as an untracked `<repo>/.omp/mcp.json`; OMP reads project MCP config only from the launch directory.
 
 ### Claude Code
 
@@ -82,6 +82,19 @@ claude plugin install fiatcode@flow-skills
 ```
 
 The plugin namespaces its parts: skills are `fiatcode:<skill>`, agents `fiatcode:<agent>`. A session-start hook prints a short core and points at the full instructions. The plugin ships a hooks module that enforces the Flow gates: approvals go through the plugin's own dialog, and a dispatch without a current approval is refused. It needs Claude Code 2.1.299 or later, and cloud sessions install the plugin from the environment's setup script; see `docs/EXTERNAL-INTEROP.md`.
+
+The `notes-*` skills use the author's SilverBullet MCP server. Claude Code keeps MCP servers in its own user config, not in the plugin. `claude-code/mcp.example.json` lists the same servers as the OMP template. Add each at user scope, with the placeholder Context7 key replaced by `CONTEXT7_API_KEY` from your environment, then sign in with `/mcp` → `silverbullet` → Authenticate, consenting only to the `fiat-codex` space:
+
+```sh
+( : "${CONTEXT7_API_KEY:?set CONTEXT7_API_KEY to your Context7 key first}"
+f=claude-code/mcp.example.json
+for n in $(jq -r '.mcpServers | keys[]' "$f"); do
+  claude mcp add-json --scope user "$n" "$(jq -c --arg n "$n" --arg k "$CONTEXT7_API_KEY" \
+    '.mcpServers[$n] | (.. | strings | select(. == "ctx7sk-REPLACE-WITH-YOUR-KEY")) |= $k' "$f")"
+done )
+```
+
+For SilverBullet alone: `claude mcp add --transport http --scope user silverbullet https://notes.fiatcode.dev/.mcp`.
 
 ### OpenCode
 
@@ -100,6 +113,15 @@ Models are chosen per provider. Each `opencode/profiles/<provider>.json` maps ev
 ```
 
 The `commandcode` profile uses OpenCode's built-in Command Code provider. Add the key once, in OpenCode: `/connect`, pick Command Code (or, under Other, provider id `commandcode`) and paste it. The key stays in OpenCode's own credential store; no profile or repository file holds it.
+
+The `notes-*` skills use the author's SilverBullet MCP server. OpenCode keeps MCP servers in its own user config, `~/.config/opencode/opencode.jsonc`, beside the linked `opencode.json` (OpenCode loads both, and a profile launch adds its profile on top). With no such file yet, copy `opencode/mcp.example.jsonc` there; otherwise merge its `mcp` block into your file. Set `CONTEXT7_API_KEY` in the environment OpenCode starts from, then sign in:
+
+```sh
+cp -n opencode/mcp.example.jsonc ~/.config/opencode/opencode.jsonc   # -n: never overwrite your own file
+opencode mcp auth silverbullet
+```
+
+Do not add servers with `opencode mcp add --global`: when both files exist it writes `opencode.json`, which links into this repository. `opencode mcp list` right after a server starts can print `No MCP servers configured` before the servers have loaded; `flow-opencode run <profile> mcp list` always starts a fresh private server, so it hits this every time. Check a running session instead.
 
 A profile launch runs a private server (`--standalone`) because the background service ignores per-launch config; plain `opencode` uses the base config. OpenCode also scans other tools' global skill folders; the installer reports any same-named copy there so it does not drift. Details: `docs/decisions/opencode-port.md`.
 
@@ -149,7 +171,7 @@ Windows support is CI-tested on `windows-latest` and not yet field-tested on a r
 Most of the repository is the general Flow workflow. These parts are the author's own, and you can keep, change or drop them:
 
 - **Standing instructions.** `omp/AGENTS.md` mixes the Flow workflow with the author's taste: engineering principles, Conventional Commits, a plain-English writing style, `uv` for Python, the shell check, and the Context7 and `codebase-memory` lookups. Edit them to yours. The ports carry the same text in `opencode/AGENTS.md` and `claude-code/hooks/flow-context.md`.
-- **Weft.** The `weft-worklog`, `weft-memory` and `weft-maintenance` skills, the "Weft graph" section of the instructions and the OMP AI memory extension (`omp/extensions/ai-memory.ts`) work with the author's Weft knowledge graph, a personal notes graph found through the `WEFT_GRAPH` environment variable. With `WEFT_GRAPH` unset they stay idle: the instructions run the worklog steps only when the graph exists, and the extension adds nothing. Leaving them in place is the simplest choice. Removing them touches more than the three skill folders in `omp/` and each port: the Weft sections of the instructions, the Claude Code session-start hook, the PR review reference in `flow-review`, the AI memory extension and its library, their tests and the lines in `tests/run.sh` that run them, and the skill set and Weft checks in `tests/validate.py`. Start from `git grep -n -i -e weft -e ai-memory -e fiat-codex` (the old `ai-stack` path warnings it also finds can stay), then run the suite.
+- **Notes.** The `notes-worklog`, `notes-memory` and `notes-maintenance` skills, the "Notes" section of the instructions, the Claude Code session-start hook and the OMP AI memory extension (`omp/extensions/ai-memory.ts`) work with the author's SilverBullet notes space (`fiat-codex`) through its MCP server. `NOTES_MIRROR` names the read-only mirror of that space that the extension reads; a cloud Claude Code session also sets `NOTES_MIRROR_REPO` and only reads. With `NOTES_MIRROR` unset they stay idle: the instructions run the notes steps only when notes are configured, and the extension adds nothing. Leaving them in place is the simplest choice. Removing them touches more than the three skill folders in `omp/` and each port: the Notes sections of the instructions, the Claude Code session-start hook, the PR review reference in `flow-review`, the `silverbullet` entry in `omp/mcp.example.json`, the AI memory extension and its library, their tests and the lines in `tests/run.sh` that run them, and the skill set and notes checks in `tests/validate.py`. Start from `git grep -n -i -e notes- -e NOTES_ -e silverbullet -e ai-memory -e fiat-codex`, then run the suite.
 - **Open WebUI prompts.** `open-webui/system-prompt.md` points the model at the author's notes repository (`fiatcode-gh/fiat-codex`), and `open-webui/flow-handoff.md` assumes the author's GitHub owner (`fiatcode-gh`), checkout layout (`~/Development/Projects/fiatcode-gh/<repo>`) and the fish shell for its local commands. Change them to yours, or drop the notes lines, before importing.
 - **Providers and models.** The OMP profiles (`omp/profiles/<name>/config.yml`) and the OpenCode profiles (`opencode/profiles/<provider>.json`) follow the author's subscriptions. Skills and agents name roles, never models, so changing a model touches only these files and the expected models `tests/validate.py` pins for them. The OMP installers list their profiles in `PROFILES` in `omp/bin/flow-omp` and `omp/bin/flow-omp.ps1`. `docs/MODEL-ROUTING.md` gives the reasons for each choice.
 - **ClickUp.** The author's work tracker. The safety rule names ClickUp writes among the actions that need your yes; if you do not use ClickUp, that line does nothing.
@@ -184,7 +206,7 @@ A port translates harness mechanics only: how skills load, how subagents are dis
 | `flow-integrating` | Final evidence and the user's integration choice |
 | `flow-external-session` | External worktrees and planning handoffs |
 | `ui-design` | Interface design |
-| `weft-worklog`, `weft-memory`, `weft-maintenance` | The author's Weft knowledge graph (`WEFT_GRAPH`) |
+| `notes-worklog`, `notes-memory`, `notes-maintenance` | The author's SilverBullet notes space, through MCP (`NOTES_MIRROR`) |
 
 Agents: `flow-planner`, `flow-plan-executor`, `flow-implementer`, `flow-acceptance-reviewer`, the TTC, craft and (outside OMP) COR lens reviewers, and three audit agents. Skills and agents name roles, never concrete models; each harness's setup maps roles to models.
 
@@ -197,14 +219,15 @@ omp/                          OMP: the canonical doctrine and its setup
   agents/  skills/            task agents and skills
   extensions/  lib/           OMP extensions (flow_gate, evidence guard, credentials guard, AI memory) and support code
   profiles/<name>/config.yml  per-provider model roles and bash approval prompts
-  keybindings.yml  TITLE_SYSTEM.md  mcp.example.json
+  keybindings.yml  TITLE_SYSTEM.md  mcp.example.json (example only)
   bin/flow-omp                install / verify / doctor
   bin/flow-omp.ps1            the same for Windows (PowerShell 7)
   bin/flow-sessions           list and render OMP sessions for field-trial audits
-claude-code/                  Claude Code plugin: skills, agents, session-start hook, hooks module
+claude-code/                  Claude Code plugin: skills, agents, session-start hook, hooks module;
+                              mcp.example.json (example only)
 opencode/                     OpenCode port: AGENTS.md, skills, agents, base config,
                               plugins/flow-guard, profiles/<provider>.json,
-                              bin/flow-opencode, bin/flow-opencode.ps1
+                              bin/flow-opencode, bin/flow-opencode.ps1, mcp.example.jsonc (example only)
 open-webui/                   system prompt and design/planning/review/handoff prompts
 .claude-plugin/marketplace.json   makes this repository a Claude Code marketplace
 VERSION  CHANGELOG.md         the repository's one SemVer version and its release notes

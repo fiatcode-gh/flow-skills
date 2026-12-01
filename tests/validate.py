@@ -41,7 +41,7 @@ for p in skills:
         if asset.is_file() and asset.suffix in {'.md','.json','.py','.sh',''} and MODEL_LEAK.search(asset.read_text(errors='replace')): err(f'{rel(asset)}: concrete model/provider identifier leaked into skill content')
 
 expected={
-'flow-design','flow-planning','flow-execution','flow-tdd','flow-debugging','flow-review','flow-integrating','flow-external-session','ui-design','weft-worklog','weft-memory','weft-maintenance'}
+'flow-design','flow-planning','flow-execution','flow-tdd','flow-debugging','flow-review','flow-integrating','flow-external-session','ui-design','notes-worklog','notes-memory','notes-maintenance'}
 if names!=expected: err(f'skill set mismatch: {sorted(names^expected)}')
 
 agent_names=set()
@@ -184,8 +184,8 @@ EXCLUSIVE={
     'a validated external bundle may already contain': {'omp/skills/flow-planning/SKILL.md'},
     'refine only the missing how': {'omp/skills/flow-planning/SKILL.md'},
     'cor and crf always for the initial coherent change review': {'omp/skills/flow-review/SKILL.md'},
-    'flip that exact item to `doing`': {'omp/skills/weft-worklog/SKILL.md'},
-    'restore the prior': {'omp/skills/weft-worklog/SKILL.md'},
+    'flip that exact item to `[doing]`': {'omp/skills/notes-worklog/SKILL.md'},
+    'restore the prior': {'omp/skills/notes-worklog/SKILL.md'},
     'the code belongs to its author': {'omp/AGENTS.md'},
     'force-pushes': {'omp/rules/flow-safety.md'},
     'generic safety wrapper': {'omp/rules/flow-safety.md'},
@@ -203,7 +203,7 @@ POINTS_TO={
     'omp/skills/flow-tdd/SKILL.md': ['`flow-evidence` rule'],
     'omp/skills/flow-integrating/SKILL.md': ['(`flow-safety`)', '`flow-evidence` rule', '`Plan: NONE`'],
     'omp/skills/flow-review/references/pr-review.md': ['PR-review rule in `AGENTS.md`'],
-    'omp/skills/weft-worklog/SKILL.md': ['PR-review rule in `AGENTS.md`'],
+    'omp/skills/notes-worklog/SKILL.md': ['PR-review rule in `AGENTS.md`'],
     'omp/skills/flow-review/references/audit-lenses.md': ['`skill://flow-review/references/review-lenses.md`'],
     'omp/agents/flow-plan-executor.md': ['stakeholder-visible write (`flow-safety`)'],
     'omp/agents/flow-evidence-verifier.md': ['stakeholder-visible write (`flow-safety`)'],
@@ -213,7 +213,7 @@ POINTS_TO={
     'omp/agents/flow-craft-reviewer.md': ['CRF defect list in `skill://flow-review/references/review-lenses.md`'],
     'omp/agents/flow-acceptance-reviewer.md': ['CRF defect list in `skill://flow-review/references/review-lenses.md`'],
     'omp/skills/flow-planning/SKILL.md': ['`flow-design` "Multi-unit work"', '`flow-design` step 7 says what counts as that approval', '`flow-execution` section 1 says what does not count as plan approval', '`flow-execution` routes each writer (section 2), orders and isolates the tasks (section 3) and writes the briefs (section 4)'],
-    'omp/AGENTS.md': ['`flow-design` says how to keep settled decisions', '`flow-planning` says when an external plan already counts as execution-grade', 'stakeholder-visible write (`flow-safety`)', '(`flow-planning` section 1, `flow-execution` section 1)', '`flow-review` owns lens review', '`weft-worklog` Mode C says when to mark an item'],
+    'omp/AGENTS.md': ['`flow-design` says how to keep settled decisions', '`flow-planning` says when an external plan already counts as execution-grade', 'stakeholder-visible write (`flow-safety`)', '(`flow-planning` section 1, `flow-execution` section 1)', '`flow-review` owns lens review', '`notes-worklog` Mode C says when to mark an item'],
 }
 for path,pointers in POINTS_TO.items():
     text=(ROOT/path).read_text()
@@ -384,25 +384,25 @@ AGENTS_MARKERS=[
     '`flow-design`', '`flow-planning`', '`flow-planner`', '`flow_gate`',
     '`flow-plan-executor` (`@execute`)', '`flow-implementer` (`@task`)', '`sonic` (`@smol`)',
     '`flow-acceptance-reviewer`', 'Main-direct lane', '`flow-execution`',
-    '**forward pointer**', 'OMP `eval`', '`weft-worklog`', '`docs/PRINCIPLES.md`',
+    '**forward pointer**', 'OMP `eval`', '`notes-worklog`', '`docs/PRINCIPLES.md`',
 ]
 for required in AGENTS_MARKERS:
     if required not in agents_md: err(f'omp/AGENTS.md missing machine-read marker or pointer target: {required!r}')
 if 'for ordinary work, the main session may code' in agents_md.lower():
     err('AGENTS: blanket Main coding permission survived')
 
-weft_worklog=(ROOT/'omp/skills/weft-worklog/SKILL.md').read_text()
+notes_worklog=(ROOT/'omp/skills/notes-worklog/SKILL.md').read_text()
 for required in ['## Mode A — query open work', '## Mode B — log completed work', '## Mode C — Flow lifecycle', '**Before work**', '**After work**', '**PR reviewer ownership exception**', '`references/conventions.md`', '`references/voice.md`', '`references/page-archetypes.md`']:
-    if required not in weft_worklog: err(f'weft-worklog missing machine-read marker or pointer target: {required!r}')
+    if required not in notes_worklog: err(f'notes-worklog missing machine-read marker or pointer target: {required!r}')
 
 
-# The Weft reference copies are deliberately duplicated per skill; they must stay byte-identical.
-weft_master=ROOT/'omp/skills/weft-worklog/references'
-for other,names in [('weft-memory',['conventions.md','voice.md']),('weft-maintenance',['conventions.md','voice.md','page-archetypes.md'])]:
+# The notes reference copies are deliberately duplicated per skill; they must stay byte-identical.
+notes_master=ROOT/'omp/skills/notes-worklog/references'
+for other,names in [('notes-memory',['conventions.md','voice.md']),('notes-maintenance',['conventions.md','voice.md','page-archetypes.md'])]:
     for name in names:
-        a=weft_master/name; b=ROOT/'omp/skills'/other/'references'/name
-        if not b.exists(): err(f'missing Weft reference copy: {rel(b)}'); continue
-        if a.read_bytes()!=b.read_bytes(): err(f'Weft reference copies differ: {rel(a)} vs {rel(b)}')
+        a=notes_master/name; b=ROOT/'omp/skills'/other/'references'/name
+        if not b.exists(): err(f'missing notes reference copy: {rel(b)}'); continue
+        if a.read_bytes()!=b.read_bytes(): err(f'notes reference copies differ: {rel(a)} vs {rel(b)}')
 
 # Asset references in a SKILL.md resolve from the skill directory; in references/*.md from the reference
 # directory or the skill directory.
@@ -767,11 +767,11 @@ for p in port_docs:
         if retired in text: err(f'{rel(p)}: retired approval mechanic in the Claude Code port: {retired}')
 for path in ['skills/flow-tdd/SKILL.md','skills/ui-design/SKILL.md']:
     if (port/path).read_bytes()!=(ROOT/'omp'/path).read_bytes(): err(f'claude-code/{path}: verbatim mirror drifted from omp/{path}')
-for path in ['skills/weft-worklog/references/voice.md','skills/weft-worklog/references/page-archetypes.md']:
+for path in ['skills/notes-worklog/references/voice.md','skills/notes-worklog/references/page-archetypes.md']:
     if (port/path).read_bytes()!=(ROOT/'omp'/path).read_bytes(): err(f'claude-code/{path}: verbatim mirror drifted from omp/{path}')
-for other,names in [('weft-memory',['conventions.md','voice.md']),('weft-maintenance',['conventions.md','voice.md','page-archetypes.md'])]:
+for other,names in [('notes-memory',['conventions.md','voice.md']),('notes-maintenance',['conventions.md','voice.md','page-archetypes.md'])]:
     for name in names:
-        if (port/'skills/weft-worklog/references'/name).read_bytes()!=(port/'skills'/other/'references'/name).read_bytes(): err(f'claude-code/skills/{other}/references/{name}: Weft reference copies differ')
+        if (port/'skills/notes-worklog/references'/name).read_bytes()!=(port/'skills'/other/'references'/name).read_bytes(): err(f'claude-code/skills/{other}/references/{name}: notes reference copies differ')
 for path in ['references/planning-handoff.schema.json','scripts/validate-planning-handoff.py']:
     if (port/'skills/flow-external-session'/path).read_bytes()!=(ROOT/'omp/skills/flow-external-session'/path).read_bytes(): err(f'claude-code/skills/flow-external-session/{path}: verbatim mirror drifted')
 # Claude Code keeps only about 2 KB of SessionStart hook output in context.
@@ -796,13 +796,13 @@ if {p.stem for p in oport_agents}!=OPORT_AGENTS|OPORT_OWN: err(f'opencode/agents
 for p in oport_skills:
     fm,_=frontmatter(p)
     if not fm or fm.get('name')!=p.parent.name or not fm.get('description'): err(f'{rel(p)}: frontmatter needs name {p.parent.name} and a description')
-for path in ['skills/flow-tdd/SKILL.md','skills/ui-design/SKILL.md','skills/weft-worklog/references/voice.md','skills/weft-worklog/references/page-archetypes.md','skills/flow-external-session/references/planning-handoff.schema.json','skills/flow-external-session/references/external-worktree.md','skills/flow-external-session/scripts/validate-planning-handoff.py','skills/flow-review/references/author-operations.md']:
+for path in ['skills/flow-tdd/SKILL.md','skills/ui-design/SKILL.md','skills/notes-worklog/references/voice.md','skills/notes-worklog/references/page-archetypes.md','skills/flow-external-session/references/planning-handoff.schema.json','skills/flow-external-session/references/external-worktree.md','skills/flow-external-session/scripts/validate-planning-handoff.py','skills/flow-review/references/author-operations.md']:
     if not (oport/path).exists() or (oport/path).read_bytes()!=(ROOT/'omp'/path).read_bytes(): err(f'opencode/{path}: verbatim mirror missing or drifted from omp/{path}')
-for skill,names_ in [('weft-memory',['conventions.md','voice.md']),('weft-maintenance',['conventions.md','voice.md','page-archetypes.md'])]:
+for skill,names_ in [('notes-memory',['conventions.md','voice.md']),('notes-maintenance',['conventions.md','voice.md','page-archetypes.md'])]:
     for name_ in names_:
-        src=oport/'skills/weft-worklog/references'/name_
+        src=oport/'skills/notes-worklog/references'/name_
         dst=oport/'skills'/skill/'references'/name_
-        if not dst.exists() or not src.exists() or dst.read_bytes()!=src.read_bytes(): err(f'opencode/skills/{skill}/references/{name_}: must be byte-equal to weft-worklog/references/{name_}')
+        if not dst.exists() or not src.exists() or dst.read_bytes()!=src.read_bytes(): err(f'opencode/skills/{skill}/references/{name_}: must be byte-equal to notes-worklog/references/{name_}')
 oport_agents_md=oport/'AGENTS.md'
 if not oport_agents_md.exists(): err('opencode/AGENTS.md: missing')
 else:
@@ -849,7 +849,7 @@ for p in oport_docs:
     for retired in ['flow_approve','flow_check','flow_digest','ACCEPTANCE.md']:
         if retired in text: err(f'{rel(p)}: retired approval mechanic in the OpenCode port: {retired}')
     if re.search(r'(?<![\w-])fiatcode:(?=\w)',text): err(f'{rel(p)}: Claude Code fiatcode: prefix in the OpenCode port')
-    for claude_only in ['CLAUDE_PLUGIN_ROOT','SendMessage','general-purpose','isolation: "worktree"','TaskCreate','TodoWrite','mcp__github__','`Explore`','CLAUDE.md','model: opus','model: sonnet','model: haiku','model: inherit','weft_publish','WEFT_GRAPH_REPO']:
+    for claude_only in ['CLAUDE_PLUGIN_ROOT','SendMessage','general-purpose','isolation: "worktree"','TaskCreate','TodoWrite','mcp__github__','`Explore`','CLAUDE.md','model: opus','model: sonnet','model: haiku','model: inherit','notes_mirror','NOTES_MIRROR_REPO']:
         if claude_only in text: err(f'{rel(p)}: Claude Code-only mechanic in the OpenCode port: {claude_only}')
     if MODEL_LEAK.search(text) or OPORT_MODEL_LEAK.search(text): err(f'{rel(p)}: concrete model/provider identifier leaked into the OpenCode port')
 OPORT_FOREIGN_PATHS=['.claude','~/.omp','.omp/','claude-code/','open-webui/','.claude-plugin']
@@ -896,7 +896,8 @@ OPORT_READ_CASES=[(path,'deny') for path in (
     'sites/app.example.com/.env','conf.sample.d/id_rsa',
 )]+[(path,'allow') for path in (
     '.env.example','app/.env.sample','config/credentials.example.json','secrets/credentials.sample.yml',
-    'keys/id_rsa.pub','omp/mcp.example.json','README.md','src/auth/credentials.ts',
+    'keys/id_rsa.pub','omp/mcp.example.json','claude-code/mcp.example.json','opencode/mcp.example.jsonc',
+    'README.md','src/auth/credentials.ts',
 )]
 for path,wanted in OPORT_READ_CASES:
     effect=oport_read_effect(path)
@@ -1104,6 +1105,25 @@ if version_path.exists():
             for doctor_cmd in [ROOT/'omp/bin/flow-omp.ps1',ROOT/'opencode/bin/flow-opencode.ps1']:
                 first=subprocess.run([pwsh,'-NoProfile','-ExecutionPolicy','Bypass','-File',str(doctor_cmd),'doctor'],env=env,capture_output=True).stdout.split(os.linesep.encode(),1)[0].decode(errors='replace')
                 if first!=f'flow-skills {version}': err(f'{rel(doctor_cmd)}: doctor must print "flow-skills {version}" first, got {first!r}')
+
+# Each harness owns its MCP config; the repository ships one example per harness, and all three must name the same
+# servers, so a server added for one harness is not silently missing from the others. The OpenCode example is JSONC
+# with whole-line `//` comments only.
+MCP_EXAMPLES={'omp/mcp.example.json':('mcpServers',),'claude-code/mcp.example.json':('mcpServers',),'opencode/mcp.example.jsonc':('mcp','servers')}
+mcp_servers={}
+for example,keys in MCP_EXAMPLES.items():
+    try:
+        data=json.loads('\n'.join(l for l in (ROOT/example).read_text().splitlines() if not l.lstrip().startswith('//')))
+        for k in keys: data=data[k]
+        mcp_servers[example]=data
+    except (OSError,ValueError,KeyError,TypeError) as e: err(f'{example}: unreadable MCP example ({e})')
+if len({frozenset(s) for s in mcp_servers.values()})>1:
+    err('MCP examples name different servers: '+'; '.join(f'{p} {sorted(s)}' for p,s in mcp_servers.items()))
+# The notes skills and the Claude Code guard's `mcp__silverbullet__lua` allow depend on this exact server name.
+for p,s in mcp_servers.items():
+    if 'silverbullet' not in s: err(f'{p}: MCP example has no silverbullet server')
+if len({s.get('silverbullet',{}).get('url') for s in mcp_servers.values()})>1:
+    err('MCP examples give silverbullet different urls')
 
 if errors:
     print('\n'.join('FAIL: '+e for e in errors)); sys.exit(1)

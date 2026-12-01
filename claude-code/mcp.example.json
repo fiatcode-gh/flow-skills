@@ -1,0 +1,24 @@
+{
+	"_comment": "Example only: Claude Code keeps MCP servers in its own user config, never in this plugin. Add each server with `claude mcp add-json --scope user <name> '<json>'`, the placeholder Context7 key replaced by your key (README, Claude Code). Keep the server set equal to omp/mcp.example.json and opencode/mcp.example.jsonc.",
+	"mcpServers": {
+		"context7": {
+			"type": "stdio",
+			"command": "npx",
+			"args": [
+				"-y",
+				"@upstash/context7-mcp",
+				"--api-key",
+				"ctx7sk-REPLACE-WITH-YOUR-KEY"
+			]
+		},
+		"codebase-memory": {
+			"type": "stdio",
+			"command": "codebase-memory-mcp",
+			"args": []
+		},
+		"silverbullet": {
+			"type": "http",
+			"url": "https://notes.fiatcode.dev/.mcp"
+		}
+	}
+}

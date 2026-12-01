@@ -47,7 +47,7 @@
 
 - Use Conventional Commits: `feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`.
 - Before you commit, run the repository's declared formatter and linter on the changed files, and the verification the change needs.
-- If the tooling is not documented, infer it from the repository configuration or the project's Weft page.
+- If the tooling is not documented, infer it from the repository configuration or the project's notes page.
 - Treat a local commit as no permission for any stakeholder-visible write (`flow-safety`).
 - Run stakeholder-visible publication through direct Bash or `gh` commands, so the configured approval patterns still apply.
 - Never route a push, PR, review, comment or release action through OMP `eval` or another wrapper. That bypasses the approval patterns.
@@ -82,16 +82,16 @@ basename "$SHELL"
 - Write tool commands in POSIX `sh`. When you need Bash-only syntax, invoke Bash explicitly.
 - Write commands you hand to the user for their login shell.
 
-## Weft graph
+## Notes
 
-`${WEFT_GRAPH}` is the durable human and project knowledge graph.
+The SilverBullet space `fiat-codex` (MCP server `silverbullet`) is the durable human and project knowledge store.
 
 - Before substantive work in a project, read its project page, when one exists, for constraints and gotchas.
-- When `${WEFT_GRAPH}` exists, run `weft-worklog` Mode C as a lifecycle hook around substantive Flow work. Before the work, query the project's or topic's `TODO` / `LATER` / stray `DOING` items. After it, update only the items this session owned, and log the completed work to today's journal.
-- Do not ask for approval of these local worklog writes. New follow-up `TODO`s and backlog items are the exception: propose them and write only on a yes (`weft-worklog` Mode B). Never change unrelated search matches.
-- `weft-worklog` Mode C says when to mark an item `DOING` or `DONE`, and when to restore its old marker.
-- Keep durable project state, backlog and conventions in Weft. Do not keep them in harness-native memory files or ad-hoc repository backlogs.
-- When you review someone else's PR, you may log the review and advance or close the user's own review item. Never create, pull or promote `TODO` / `LATER` items from that PR's findings: the code belongs to its author.
+- When notes are configured (`NOTES_MIRROR` is set), run `notes-worklog` Mode C as a lifecycle hook around substantive Flow work. Before the work, query the project's or topic's `[TODO]` / `[LATER]` / stray `[DOING]` items. After it, update only the items this session owned, and log the completed work to today's journal.
+- Do not ask for approval of these local worklog writes. New follow-up `[TODO]`s and backlog items are the exception: propose them and write only on a yes (`notes-worklog` Mode B). Never change unrelated search matches.
+- `notes-worklog` Mode C says when to mark an item `[DOING]` or `[x]`, and when to restore its old state.
+- Keep durable project state, backlog and conventions in the notes space. Do not keep them in harness-native memory files or ad-hoc repository backlogs.
+- When you review someone else's PR, you may log the review and advance or close the user's own review item. Never create, pull or promote `[TODO]` / `[LATER]` items from that PR's findings: the code belongs to its author.
 - Name a personal collection project `*-stack`, with a matching `[[X Stack]]` canonical page where applicable.
 
 ## Documentation lookup
