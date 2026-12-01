@@ -86,12 +86,12 @@ The plugin namespaces its parts: skills are `fiatcode:<skill>`, agents `fiatcode
 The `notes-*` skills use the author's SilverBullet MCP server. Claude Code keeps MCP servers in its own user config, not in the plugin. `claude-code/mcp.example.json` lists the same servers as the OMP template. Add each at user scope, with the placeholder Context7 key replaced by `CONTEXT7_API_KEY` from your environment, then sign in with `/mcp` → `silverbullet` → Authenticate, consenting only to the `fiat-codex` space:
 
 ```sh
-: "${CONTEXT7_API_KEY:?set CONTEXT7_API_KEY to your Context7 key first}"
+( : "${CONTEXT7_API_KEY:?set CONTEXT7_API_KEY to your Context7 key first}"
 f=claude-code/mcp.example.json
 for n in $(jq -r '.mcpServers | keys[]' "$f"); do
   claude mcp add-json --scope user "$n" "$(jq -c --arg n "$n" --arg k "$CONTEXT7_API_KEY" \
     '.mcpServers[$n] | (.. | strings | select(. == "ctx7sk-REPLACE-WITH-YOUR-KEY")) |= $k' "$f")"
-done
+done )
 ```
 
 For SilverBullet alone: `claude mcp add --transport http --scope user silverbullet https://notes.fiatcode.dev/.mcp`.
