@@ -2,6 +2,17 @@
 
 Versions follow SemVer as described in the Versioning section of the README.
 
+## 4.1.0 — 2026-12-01
+
+Work in the notes space follows one lifecycle on the four task states: each piece of work keeps one open item, on the day it started, and its detail lives in one place. The author's dashboard and open items are updated separately in the notes space.
+
+### Changed
+- `notes-worklog`, in OMP, Claude Code and OpenCode, has a Lifecycle section. Work finished or cancelled on a later day gets its headline and detail on that day, and the original item becomes `[x] <text> → [[Journal/<day>]]` (or `[-]`). A step done on a day in between is a normal `[x]` that links the original day. Unfinished new work is written as `[/]` with a resume pointer. A blocked `[/]` starts with `waiting on <who/what>:`. Starting a backlog item moves it to today's journal as `[/] <text> (from [[<Project> Backlog]])`. Every `[-]` says why in one sub-bullet.
+- A `[/]` is the user's work in progress across sessions; a session that resumes the work adopts the item. It is stray when no journal entry has touched it in 14 days, a hint like the 60-day hint for a journal `[ ]`. Mode A's query returns both hints.
+- Mode A no longer copies an item into today: open work lists each piece of work once.
+- The Notes rules in each harness query open `[ ]` and `[/]` items, not "stray `[/]`" ones.
+- `tests/validate.py` fails when a port's `notes-worklog` differs from OMP's beyond its harness differences (Claude Code's Cloud sessions paragraph and PR-review pointer).
+
 ## 4.0.0 — 2026-12-01
 
 The notes space now has four task states, each one character: `[ ]` open, `[/]` in progress, `[x]` done and `[-]` cancelled. Every harness reads and writes only those.
