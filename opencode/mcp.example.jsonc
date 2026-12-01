@@ -1,5 +1,6 @@
-// Example only: OpenCode keeps MCP servers in its own user config, never in this repository. Copy this file to
-// ~/.config/opencode/opencode.jsonc, beside the linked opencode.json (OpenCode loads both, and a profile launch adds
+// Example only: OpenCode keeps MCP servers in its own user config, never in this repository. With no
+// ~/.config/opencode/opencode.jsonc yet, copy this file there; otherwise merge its "mcp" block into that file. It sits
+// beside the linked opencode.json (OpenCode loads both, and a profile launch adds
 // its profile on top). Context7 reads its key from CONTEXT7_API_KEY in the environment OpenCode starts from, so the
 // file holds no secret. Do not use `opencode mcp add --global`: with both files present it writes opencode.json,
 // which links into this repository. Keep the server set equal to omp/mcp.example.json and claude-code/mcp.example.json.

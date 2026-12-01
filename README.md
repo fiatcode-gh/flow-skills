@@ -83,14 +83,15 @@ claude plugin install fiatcode@flow-skills
 
 The plugin namespaces its parts: skills are `fiatcode:<skill>`, agents `fiatcode:<agent>`. A session-start hook prints a short core and points at the full instructions. The plugin ships a hooks module that enforces the Flow gates: approvals go through the plugin's own dialog, and a dispatch without a current approval is refused. It needs Claude Code 2.1.299 or later, and cloud sessions install the plugin from the environment's setup script; see `docs/EXTERNAL-INTEROP.md`.
 
-The `notes-*` skills use the author's SilverBullet MCP server. Claude Code keeps MCP servers in its own user config, not in the plugin. `claude-code/mcp.example.json` lists the same servers as the OMP template: replace the Context7 key in a scratch copy, add each server at user scope, then delete the copy and sign in with `/mcp` → `silverbullet` → Authenticate, consenting only to the `fiat-codex` space:
+The `notes-*` skills use the author's SilverBullet MCP server. Claude Code keeps MCP servers in its own user config, not in the plugin. `claude-code/mcp.example.json` lists the same servers as the OMP template. Add each at user scope, with the placeholder Context7 key replaced by `CONTEXT7_API_KEY` from your environment, then sign in with `/mcp` → `silverbullet` → Authenticate, consenting only to the `fiat-codex` space:
 
 ```sh
-t=$(mktemp) && cp claude-code/mcp.example.json "$t"   # then put your Context7 key into "$t"
-for n in $(jq -r '.mcpServers | keys[]' "$t"); do
-  claude mcp add-json --scope user "$n" "$(jq -c --arg n "$n" '.mcpServers[$n]' "$t")"
+: "${CONTEXT7_API_KEY:?set CONTEXT7_API_KEY to your Context7 key first}"
+f=claude-code/mcp.example.json
+for n in $(jq -r '.mcpServers | keys[]' "$f"); do
+  claude mcp add-json --scope user "$n" "$(jq -c --arg n "$n" --arg k "$CONTEXT7_API_KEY" \
+    '.mcpServers[$n] | (.. | strings | select(. == "ctx7sk-REPLACE-WITH-YOUR-KEY")) |= $k' "$f")"
 done
-rm "$t"
 ```
 
 For SilverBullet alone: `claude mcp add --transport http --scope user silverbullet https://notes.fiatcode.dev/.mcp`.
@@ -113,14 +114,14 @@ Models are chosen per provider. Each `opencode/profiles/<provider>.json` maps ev
 
 The `commandcode` profile uses OpenCode's built-in Command Code provider. Add the key once, in OpenCode: `/connect`, pick Command Code (or, under Other, provider id `commandcode`) and paste it. The key stays in OpenCode's own credential store; no profile or repository file holds it.
 
-The `notes-*` skills use the author's SilverBullet MCP server. OpenCode keeps MCP servers in its own user config: copy `opencode/mcp.example.jsonc` to `~/.config/opencode/opencode.jsonc`, beside the linked `opencode.json` (OpenCode loads both, and a profile launch adds its profile on top), set `CONTEXT7_API_KEY` in the environment OpenCode starts from, then sign in:
+The `notes-*` skills use the author's SilverBullet MCP server. OpenCode keeps MCP servers in its own user config, `~/.config/opencode/opencode.jsonc`, beside the linked `opencode.json` (OpenCode loads both, and a profile launch adds its profile on top). With no such file yet, copy `opencode/mcp.example.jsonc` there; otherwise merge its `mcp` block into your file. Set `CONTEXT7_API_KEY` in the environment OpenCode starts from, then sign in:
 
 ```sh
-cp opencode/mcp.example.jsonc ~/.config/opencode/opencode.jsonc
+cp -n opencode/mcp.example.jsonc ~/.config/opencode/opencode.jsonc   # -n: never overwrite your own file
 opencode mcp auth silverbullet
 ```
 
-Do not add servers with `opencode mcp add --global`: when both files exist it writes `opencode.json`, which links into this repository. `opencode mcp list` right after a server starts can print `No MCP servers configured` before the servers have loaded; `oc <profile> mcp list` always starts a fresh private server, so it hits this every time. Check a running session instead.
+Do not add servers with `opencode mcp add --global`: when both files exist it writes `opencode.json`, which links into this repository. `opencode mcp list` right after a server starts can print `No MCP servers configured` before the servers have loaded; `flow-opencode run <profile> mcp list` always starts a fresh private server, so it hits this every time. Check a running session instead.
 
 A profile launch runs a private server (`--standalone`) because the background service ignores per-launch config; plain `opencode` uses the base config. OpenCode also scans other tools' global skill folders; the installer reports any same-named copy there so it does not drift. Details: `docs/decisions/opencode-port.md`.
 

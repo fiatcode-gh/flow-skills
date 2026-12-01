@@ -1,5 +1,5 @@
 {
-	"_comment": "Example only: Claude Code keeps MCP servers in its own user config, never in this plugin. Replace the placeholder Context7 key, then add each server with `claude mcp add-json --scope user <name> '<json>'` (README, Claude Code). Keep the server set equal to omp/mcp.example.json and opencode/mcp.example.jsonc.",
+	"_comment": "Example only: Claude Code keeps MCP servers in its own user config, never in this plugin. Add each server with `claude mcp add-json --scope user <name> '<json>'`, the placeholder Context7 key replaced by your key (README, Claude Code). Keep the server set equal to omp/mcp.example.json and opencode/mcp.example.jsonc.",
 	"mcpServers": {
 		"context7": {
 			"type": "stdio",

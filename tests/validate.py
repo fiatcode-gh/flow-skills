@@ -1119,6 +1119,9 @@ for example,keys in MCP_EXAMPLES.items():
     except (OSError,ValueError,KeyError,TypeError) as e: err(f'{example}: unreadable MCP example ({e})')
 if len({frozenset(s) for s in mcp_servers.values()})>1:
     err('MCP examples name different servers: '+'; '.join(f'{p} {sorted(s)}' for p,s in mcp_servers.items()))
+# The notes skills and the Claude Code guard's `mcp__silverbullet__lua` allow depend on this exact server name.
+for p,s in mcp_servers.items():
+    if 'silverbullet' not in s: err(f'{p}: MCP example has no silverbullet server')
 if len({s.get('silverbullet',{}).get('url') for s in mcp_servers.values()})>1:
     err('MCP examples give silverbullet different urls')
 
