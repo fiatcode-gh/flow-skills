@@ -14,7 +14,7 @@ Tools are `mcp__silverbullet__<tool>` (`help`, `read`, `search`, `write`, `edit`
 
 ## Cloud sessions
 
-When `NOTES_MIRROR_REPO` is set, skip the guard: run `notes_mirror` (Flow instructions, Notes) and read files under `$NOTES_MIRROR`. Open work: grep `- [ ]` and `- [/]` outside `Library/` and fenced code; `notes-worklog` Mode A says what each means. The session is read-only: skip each write with `notes: cloud session is read-only, skipped <journal entry|task flip|memory write|maintenance edit>`.
+When `NOTES_MIRROR_REPO` is set, skip the guard: run `notes_mirror` (Flow instructions, Notes) and read files under `$NOTES_MIRROR`. Open work: `grep -rnF -e '- [ ]' -e '- [/]'` outside `Library/` and fenced code; `notes-worklog` Mode A says what each means. The session is read-only: skip each write with `notes: cloud session is read-only, skipped <journal entry|task flip|memory write|maintenance edit>`.
 
 ## Notes space
 
