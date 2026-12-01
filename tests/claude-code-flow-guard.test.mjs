@@ -2178,8 +2178,8 @@ function foreignHost(cwd) {
 // name the allow-list only inherits (`constructor`).
 {
 	const host = secretPlugin({ cwd: foreignRoot("flow-guard-silverbullet-lua-") });
-	await allowedTool(host, "mcp__silverbullet__lua", { code: 'query[[from t = index.tasks() where t.state == "TODO"]]' });
-	await allowedTool(host, "mcp__silverbullet__lua", { code: "local tasks = query[[from t = index.tasks() where t.state == \"TODO\"]]\nreturn #tasks" });
+	await allowedTool(host, "mcp__silverbullet__lua", { code: 'query[[from t = index.tasks() where t.state == "/"]]' });
+	await allowedTool(host, "mcp__silverbullet__lua", { code: "local tasks = query[[from t = index.tasks() where t.state == \"/\"]]\nreturn #tasks" });
 	for (const tool of ["mcp__silverbullet_lua", "mcp__other__lua", "mcp__silverbullet__lua2", "mcp__SilverBullet__lua", "constructor"]) {
 		await refusedTool(host, tool, { code: "return 1" }, FOREIGN_CODE(tool, "code"));
 	}

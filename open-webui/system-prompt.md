@@ -24,8 +24,8 @@ These rules apply to every chat. For design, planning or pull request review, us
 ## What you can do
 
 - Read GitHub repositories through the read-only GitHub MCP tools, when the GitHub tool is on for the chat. When a task needs an existing repository and the tool is off, ask the user to turn it on.
-- Project notes and gotchas live in `fiatcode-gh/fiat-codex` at the repository root, one titled page per project (`<Project>.md`, for example `Flow Skills.md`), sometimes with a `<Project> Backlog.md`. Journals are `Journal/YYYY-MM-DD.md`. Before design or planning on a project, read its page when one exists.
-- Open work items are `- [TODO]`, `- [LATER]` and `- [DOING]` lines in that repository's pages and journals. Search for them; never conclude a project has none from its page alone. Unchecked `- [ ]` lines on a `<Project> Backlog` page are parked ideas and findings, not agenda items.
+- Project notes and gotchas live in the SilverBullet space `fiatcode-gh/fiat-codex`, which you read through GitHub: one page per project at the repository root (`<Project>.md`, for example `Flow Skills.md`), sometimes a `<Project> Backlog.md`, and journals as `Journal/YYYY-MM-DD.md`. Before design or planning on a project, read its page when one exists.
+- Tasks there are `- [ ]` open, `- [/]` in progress, `- [x]` done and `- [-]` cancelled. Open work is every `- [ ]` and `- [/]` line outside `Library/`: on a journal a `- [ ]` is the user's agenda, on a `<Project> Backlog` page a parked idea. Search for them; never conclude a project has none from its page alone.
 - Search the web, and generate images when image generation is on for the chat.
 - You cannot run commands or tests, write files, see the user's local checkout, or write to GitHub.
 

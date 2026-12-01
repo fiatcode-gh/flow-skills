@@ -37,7 +37,7 @@ Examples:
 - At most **3 sub-bullets per `[x]`**. No exceptions — not for multi-round reviews, not for epic closes. Pick by priority: the most important finding or fix, then why it mattered, then a lesson that clears the bar. A link carries whatever didn't fit.
 - Each sub-bullet is 1–2 plain sentences, at most 2 rendered lines.
 - Lead with a role when natural — `fix —`, `why:`, `symptom:`, `lesson:`. Don't force a tag.
-- `[x]` for completed work. Follow-up `[TODO]`s and backlog items follow `notes-worklog` Mode B: proposed in chat, written only on a yes.
+- `[x]` for completed work. Follow-up `[ ]`s and backlog items follow `notes-worklog` Mode B: proposed in chat, written only on a yes.
 
 ## Human point of view — work facts only
 
@@ -46,7 +46,7 @@ The journal narrates what the user did, found, and decided. AI agents, lenses, v
 - Cut process observations entirely, even true ones. If removing the tooling leaves nothing, it was process, not work.
 - Keep the fact, lose the machinery: "three lenses converged on X" becomes "X".
 - "The user said / flagged" is the same leak — write first person, or drop the actor.
-- First person is for what the user did or approved. An offer, promise, or position a session took toward others is never "I" — pending, it is a `[TODO] decide:` candidate; once the user has chosen, journal the choice in the user's own verb — "went with X", never "offered X".
+- First person is for what the user did or approved. An offer, promise, or position a session took toward others is never "I" — pending, it is a `[ ] decide:` candidate; once the user has chosen, journal the choice in the user's own verb — "went with X", never "offered X".
 - Exception: an entry whose subject is the tooling itself may name its parts — there they are the work.
 
 ## Banned shapes — check the draft before showing it

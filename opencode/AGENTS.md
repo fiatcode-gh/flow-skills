@@ -92,11 +92,11 @@ The SilverBullet space `fiat-codex` (MCP server `silverbullet`) is the durable h
 
 - Before substantive work in a project, read its project page, when one exists, for constraints and gotchas.
 - Before substantive work, run `notes-memory` recall for the current project and harness (`## Harness: [[OpenCode]]`).
-- When notes are configured (`NOTES_MIRROR` is set), run `notes-worklog` Mode C as a lifecycle hook around substantive Flow work. Before the work, query the project's or topic's `[TODO]` / `[LATER]` / stray `[DOING]` items. After it, update only the items this session owned, and log the completed work to today's journal.
-- Do not ask for approval of these local worklog writes. New follow-up `[TODO]`s and backlog items are the exception: propose them and write only on a yes (`notes-worklog` Mode B). Never change unrelated search matches.
-- `notes-worklog` Mode C says when to mark an item `[DOING]` or `[x]`, and when to restore its old state.
+- When notes are configured (`NOTES_MIRROR` is set), run `notes-worklog` Mode C as a lifecycle hook around substantive Flow work. Before the work, query the project's or topic's open `[ ]` and stray `[/]` items. After it, update only the items this session owned, and log the completed work to today's journal.
+- Do not ask for approval of these local worklog writes. New follow-up `[ ]`s and backlog items are the exception: propose them and write only on a yes (`notes-worklog` Mode B). Never change unrelated search matches.
+- `notes-worklog` Mode C says when to mark an item `[/]` or `[x]`, and when to put it back to `[ ]`.
 - Keep durable project state, backlog and conventions in the notes space. Do not keep them in harness-native memory files or ad-hoc repository backlogs.
-- When you review someone else's PR, you may log the review and advance or close the user's own review item. Never create, pull or promote `[TODO]` / `[LATER]` items from that PR's findings: the code belongs to its author.
+- When you review someone else's PR, you may log the review and advance or close the user's own review item. Never create, pull or promote `[ ]` items from that PR's findings: the code belongs to its author.
 - Name a personal collection project `*-stack`, with a matching `[[X Stack]]` canonical page where applicable.
 
 ## Documentation lookup
