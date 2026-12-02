@@ -185,7 +185,7 @@ EXCLUSIVE={
     'refine only the missing how': {'omp/skills/flow-planning/SKILL.md'},
     'cor and crf always for the initial coherent change review': {'omp/skills/flow-review/SKILL.md'},
     'flip that exact item to `[/]`': {'omp/skills/notes-worklog/SKILL.md'},
-    'no longer active → back to `[ ]`': {'omp/skills/notes-worklog/SKILL.md'},
+    'no longer active → back to the backlog': {'omp/skills/notes-worklog/SKILL.md'},
     'the code belongs to its author': {'omp/AGENTS.md'},
     'force-pushes': {'omp/rules/flow-safety.md'},
     'generic safety wrapper': {'omp/rules/flow-safety.md'},

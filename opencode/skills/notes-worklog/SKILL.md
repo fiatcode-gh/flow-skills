@@ -14,23 +14,25 @@ Before any operation, run the notes guard in `references/conventions.md`; stop o
 Run `lua` with exactly:
 
 ```lua
-local items = openWork.items() local hints = openWork.hints(items) local rows = {} for _, t in ipairs(items) do local h = hints[t.ref] table.insert(rows, {page = t.page, state = t.state, text = t.text, pos = t.range and t.range[1] or t.pos, stale = h and h.staleRule}) end return rows
+local items = openWork.items() local hints = openWork.hints(items) local rows = {} for _, t in ipairs(items) do local h = hints[t.ref] table.insert(rows, {page = t.page, state = t.state, text = t.text, pos = t.range and t.range[1] or t.pos, section = t.section, hint = h and h.rule}) end return rows
 ```
 
-Open work: every `[ ]` (on a journal the user's agenda, on `<Project> Backlog` a parked idea) and `[/]` (work in progress) outside `Library/`. Filter rows by page/text to the user's topic or the session's project; for a journal row without the project link, `read` the journal for its `## [[Project]]` heading. Keep the original text; group by source, recent-first. A row's `stale` names a triage hint, never a reason to change the item: a journal `[ ]` older than 60 days, or a stray `[/]` (Lifecycle 5).
+Open work: every `[ ]` and `[/]` outside `Library/`; a Backlog row's `section` is `Next` or `Open`. Filter rows by page/text to the user's topic or the session's project; for a journal row without the project link, `read` the journal for its `## [[Project]]` heading. Keep the original text; group by source, recent-first. A row's `hint` is for triage, never a reason to change the item: a journal `[ ]` belongs on a Backlog page, a `[/]` is stray (Lifecycle 5).
 
-Query mode is read-only: mutate only when the user asks or for Mode C's owned items, never merely similar results. Every change follows Lifecycle; promote to a page → confirm the page first.
+Query mode is read-only: mutate only when the user asks or for Mode C's owned items. Every change follows Lifecycle; promote to a page → confirm the page first.
 
 ## Lifecycle
 
-Each piece of work has one open item, on the journal day it started (its origin day), and one place for its detail.
+Started work has one open item, on the journal day it started (its origin day), and one place for its detail.
 
-1. **Close.** On the origin day, mark the item `[x]` in place, with the detail under it. On a later day, write the `[x]` headline with all detail on that day (Mode B), then change the origin item to `[x] <original text> → [[Journal/<that day>]]`, with no new detail. This holds for an old journal `[ ]` too. Cancel the same way with `[-]`: the `[-]` headline says why in one sub-bullet.
-2. **Progress in between.** Log a step finished on a day in between as a normal `[x]` entry on that day that links `[[Journal/<origin day>]]`. Never open a second `[/]`.
+1. **Close.** On the origin day, mark the item `[x]` in place, with the detail under it. On a later day, write the `[x]` headline with all detail on that day (Mode B), then change the origin item to `[x] <original text> → [[Journal/<that day>]]`, with no new detail. Cancel the same way with `[-]`: the `[-]` headline says why in one sub-bullet.
+2. **Progress in between.** Log a step finished on a day in between as a normal `[x]` on that day that links `[[Journal/<origin day>]]`. Never open a second `[/]`.
 3. **Unfinished new work.** At session end, write started work that has no item yet as `[/] <text>` on today's journal, with a resume pointer: a checkpoint path, PR, branch or ClickUp task.
 4. **Waiting.** Start the text of a blocked `[/]` with `waiting on <who/what>:`, for example `[/] waiting on Var-J's review: bump …`. Remove the prefix when the block clears.
-5. **Ownership.** A `[/]` is the user's work in progress across sessions. A session that resumes the work adopts the existing item and never writes a new one. A `[/]` is stray when neither its origin day nor a later journal page that links the origin day is within the last 14 days.
-6. **Starting backlog work.** Cut the `[ ]` line from `<Project> Backlog` and write `[/] <text> (from [[<Project> Backlog]])` on today's journal. Add nothing to a backlog's `## Done` section; leave existing ones as they are.
+5. **Ownership.** A `[/]` is the user's work in progress across sessions; a session that resumes the work adopts that item and never writes a new one. A `[/]` is stray when neither its origin day nor a later journal page that links the origin day is within the last 14 days.
+6. **Starting backlog work.** Cut the `[ ]` line from `<Project> Backlog`, from either section, and write `[/] <text> (from [[<Project> Backlog]])` on today's journal. Add nothing to a backlog's `## Done`; leave it as it is.
+7. **Backlog.** Every `[ ]` lives on its `<Project> Backlog` page, never on a journal: in `## Next` (soon) or `## Open` (someday). `## Next` sits above `## Open` and exists only while it has items. Order is priority, top first; cut a line between sections to promote or demote. If no project fits, ask the user which page; a Backlog page needs no project page.
+8. **Put aside.** An owned `[/]` that stops unfinished and is no longer active goes back: cut it from the journal and write `[ ] <text> (from [[Journal/<origin day>]])` at the top of its Backlog's `## Next`, without its old `(from …)`. Its `[x]` steps stay.
 
 ## Mode B — log completed work
 
@@ -38,10 +40,7 @@ Date in Asia/Jakarta, re-run before the edit: `TZ='Asia/Jakarta' date '+%Y-%m-%d
 
 Human work facts only: one headline `- [x] <what>`, at most three result/why sub-bullets.
 
-Follow-ups are never written unasked. After the entry, list candidates in chat; write only what the user confirms:
-
-- `- [ ] …` in the journal, the user's agenda: only the user can do it, nothing else tracks it (ClickUp, PR, issue, plan, contract), and it is lost without the entry;
-- `- [ ]` on `<Project> Backlog`: parked findings and ideas, off the agenda.
+Follow-ups are never written unasked. After the entry, list candidates in chat; write only what the user confirms, as Backlog items: `## Next` if the user says soon, else `## Open`.
 
 Never a candidate: a check the session could not run (sub-bullet `not checked: X`), work tracked elsewhere (link it), someone else's work.
 
@@ -54,13 +53,13 @@ When notes are configured, substantive Flow work invokes this mode automatically
 **Before work**
 
 1. Query scoped open work (Mode A).
-2. Record exact source items that genuinely match the work. Similar results are context only.
-3. If the session takes ownership of an existing `[ ]`, flip that exact item to `[/]` when action begins (`edit` the exact whole line); a backlog `[ ]` moves instead (Lifecycle 6). Adopt an existing `[/]` as it is (Lifecycle 5). Recon, discussion or someone else's responsibility is not ownership.
+2. Record exact source items that match the work. Similar results are context only.
+3. If the session takes ownership of a `[ ]`, move it when action begins (Lifecycle 6); a journal `[ ]`: flip that exact item to `[/]` (`edit` the whole line). Adopt an existing `[/]` as it is (Lifecycle 5). Recon, discussion or someone else's responsibility is not ownership.
 
 **After work**
 
 1. Re-query the same scope before mutating notes.
-2. For exact items this session owned: completed or cancelled → Lifecycle 1; still active → keep `[/]` (Lifecycle 4 when blocked); incomplete and no longer active → back to `[ ]`.
+2. For exact items this session owned: completed or cancelled → Lifecycle 1; still active → keep `[/]` (Lifecycle 4 when blocked); incomplete and no longer active → back to the Backlog (Lifecycle 8).
 3. Started work with no item that is still unfinished → Lifecycle 3.
 4. Log substantive completed work using Mode B automatically. An item closed in place is already its entry.
 5. Propose follow-ups per Mode B.
