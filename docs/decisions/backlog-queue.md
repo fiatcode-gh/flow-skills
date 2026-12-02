@@ -33,4 +33,4 @@ After 4.1.0, unstarted work sat in two places: journal `[ ]` items, which the da
 - Next detection reads only level-2 headings named exactly `Next`.
 - A `## Next` left without open items is not flagged: Answerbox Backlog holds only `[x]` items there.
 - Next items group by the Backlog page's name, so Carakan groups apart from journal headings that link `[[Aksara Jawa]]`.
-- Claude Code cloud sessions grep the mirror and read an item's section from the page's headings.
+- Claude Code cloud sessions grep the mirror for `- [ ]` and get no section: nothing tells them to read a Backlog item's `## Next` or `## Open` heading.
