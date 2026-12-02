@@ -2,11 +2,13 @@
 
 Work: `feat/worklog-lifecycle`, 4.1.0, 2026-12-01.
 
+Superseded in part by `docs/decisions/backlog-queue.md` (4.2.0): a journal holds no `[ ]`, put-aside work goes back to its Backlog page, the dashboard's To do became Next, and `openWork.staleRule` became `openWork.hintRule`.
+
 With four task states in place, the same piece of work still showed up as several open items across days, a `[/]` had no owner or resume pointer, and waiting work looked like active work.
 
 ## Decisions
 
-- **One open item per piece of work, on its origin day.** Work closed on a later day gets its headline and detail on the closing day, and the origin item becomes `[x] <text> → [[Journal/<day>]]` (or `[-]`) with no new detail. An old journal `[ ]` closes the same way.
+- **One open item per piece of work, on its origin day.** Work closed on a later day gets its headline and detail on the closing day, and the origin item becomes `[x] <text> → [[Journal/<day>]]` (or `[-]`) with no new detail.
 - **A step done on a day in between is a normal `[x]` that links the origin day.** There is no second `[/]`.
 - **Unfinished new work becomes `[/]` with a resume pointer:** a checkpoint path, PR, branch or ClickUp task.
 - **Waiting is a text prefix, `waiting on <who/what>:`, not a fifth state.**
@@ -34,5 +36,4 @@ With four task states in place, the same piece of work still showed up as severa
 ## Open
 
 - "Touched" is page-level: a later journal that links the origin day for another item also counts as a touch.
-- An owned backlog item that stops unfinished goes back to `[ ]` where it now sits, on the journal, so it becomes agenda. No rule moves it back to the backlog.
 - The Done this week card and the stray marker read the journal `date` attribute; a journal page without one is not counted.

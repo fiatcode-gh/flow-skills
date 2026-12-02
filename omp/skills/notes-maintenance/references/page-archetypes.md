@@ -18,12 +18,13 @@ Read before creating or extending a page. The notes space itself is the template
 | Glossary / stub | a link target whose substance lives elsewhere | `<one line>. See [[Canonical Page]].` — no headings | `Fedora Kinoite.md` |
 | Capture / inbox | loose ideas, links, look-at-later | extend `Inbox.md` — don't create a page | `Inbox.md` |
 | Person | a recurring teammate or reviewer | `<Role> on [[Project]] — <identity relative to the user's work>` | `Jimmy.md` |
+| Backlog | unstarted work of one project (`notes-worklog` Lifecycle 7) | `Open work for [[Project]] not yet planned in — the backlog.` | `fiatsonus Backlog.md` |
 
 ## Tag prefix
 
 Every new page opens its lead with a tag wiki-link so the index pages auto-populate via backlinks: `[[Tool]]`, `[[Service]]`, `[[Concept]]`, `[[Pattern]]` (lead: `[[Pattern]] — *when it bites:* <trigger>`), `[[How-to]]`.
 
-Exceptions: top-level projects (`[[Fruit Tracker]]`, `[[Server Stack]]`) take no tag — they are roots. Sub-modules lead with `Module of [[Parent]] — <role>`. People and stubs stay untagged.
+Exceptions: top-level projects (`[[Fruit Tracker]]`, `[[Server Stack]]`) take no tag — they are roots. Sub-modules lead with `Module of [[Parent]] — <role>`. People, stubs and Backlog pages stay untagged.
 
 ## Rules
 

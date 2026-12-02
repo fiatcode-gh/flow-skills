@@ -2,6 +2,17 @@
 
 Versions follow SemVer as described in the Versioning section of the README.
 
+## 4.2.0 — 2026-12-02
+
+Unstarted work has one home: its project's `<Project> Backlog` page. Journals log only work that happened. The author's dashboard and open items are updated separately in the notes space.
+
+### Changed
+- `notes-worklog`, in OMP, Claude Code and OpenCode: every `[ ]` lives on its `<Project> Backlog` page, under `## Next` (soon) or `## Open` (someday), never on a journal. `## Next` sits above `## Open` and exists only while it has items; order inside a section is priority. When no project fits, the agent asks which page.
+- Follow-ups the user confirms are Backlog items: under `## Next` when the user says soon, else under `## Open`.
+- An owned `[/]` that stops unfinished goes back to the top of its Backlog's `## Next` as `[ ] <text> (from [[Journal/<origin day>]])`, not back to `[ ]` on the journal.
+- Mode A's query returns each Backlog item's `section` (`Next` or `Open`) and a `hint` in place of `stale`. A journal `[ ]` gets the hint "belongs on a Backlog page" at any age, replacing the 60-day hint; the 14-day hint for a stray `[/]` stays.
+- The Notes rules in each harness, `docs/PRINCIPLES.md` and the Open WebUI prompt no longer treat a journal `[ ]` as the user's agenda; `page-archetypes.md` lists the Backlog page.
+
 ## 4.1.0 — 2026-12-01
 
 Work in the notes space follows one lifecycle on the four task states: each piece of work keeps one open item, on the day it started, and its detail lives in one place. The author's dashboard and open items are updated separately in the notes space.
