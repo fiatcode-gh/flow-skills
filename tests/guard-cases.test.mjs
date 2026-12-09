@@ -1,22 +1,15 @@
 // Runs the shared guard case table (tests/fixtures/guard-cases.json) against every harness adapter.
-// Each adapter answers the same cases on the same fixture repository, so a port that drifts from
-// the OMP guards fails here with the adapter and the case named.
+// OMP is the only adapter here; a port to another harness adds its own (docs/PORTING.md), answers the
+// same cases on its own fixture repository, and fails here with the adapter and the case named.
 // Dependency-free: Node native TypeScript stripping and Bun both load the extensions directly.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { register as registerClaudeCode } from "../claude-code/hooks/guard.ts";
-import { hostOf } from "../claude-code/hooks/guard/host.ts";
-import { latestRecord as latestClaudeRecord, readRecord as readClaudeRecord } from "../claude-code/hooks/guard/record.ts";
 import credentialsExtension from "../omp/extensions/flow-credentials-guard.ts";
 import evidenceExtension from "../omp/extensions/flow-evidence-guard.ts";
 import governanceExtension from "../omp/extensions/flow-governance-guard.ts";
-import { latestRecord, readRecord } from "../opencode/plugins/flow-guard/record.ts";
-import { setup as setupOpenCode } from "../opencode/plugins/flow-guard/setup.ts";
-import { createModHost } from "./claude-code-mod-host.mjs";
-import { createHost } from "./opencode-plugin-host.mjs";
 
 const table = JSON.parse(readFileSync(new URL("./fixtures/guard-cases.json", import.meta.url), "utf8"));
 const SECRET_CWD = "/work/app";
@@ -112,164 +105,7 @@ const ompAdapter = {
 	},
 };
 
-// --- OpenCode adapter --------------------------------------------------------
-
-// A fresh plugin on a fresh host per call; a throw from `execute.before` is the refusal.
-async function openCodeCall(cwd, tool, input) {
-	const host = createHost({ directory: cwd });
-	await setupOpenCode(host.ctx);
-	const outcome = await host.call(tool, input);
-	return outcome.refused === undefined ? { refused: false } : { refused: true, reason: outcome.refused };
-}
-
-// One plugin instance per scenario, as one OpenCode server; each prompt is answered `once`.
-const OPENCODE_ROLES = {
-	planner: "flow-planner",
-	executor: "flow-plan-executor",
-	implementer: "flow-implementer",
-	mechanical: "general",
-	verifier: "flow-evidence-verifier",
-	reader: "explore",
-};
-
-function openOpenCode(root) {
-	const host = createHost({ directory: root });
-	const ready = setupOpenCode(host.ctx);
-	const settle = (outcome, input) => {
-		if (outcome.refused !== undefined) throw new Error(outcome.refused);
-		if (outcome.error !== undefined) throw outcome.error;
-		if (typeof outcome.result?.content !== "string") throw new Error(`flow_gate ${JSON.stringify(input)} returned no text`);
-		return outcome.result.content;
-	};
-	const gate = async (input) => {
-		await ready;
-		return settle(await host.call("flow_gate", input), input);
-	};
-	const answered = async (input) => {
-		await ready;
-		const call = host.call("flow_gate", input);
-		const first = await Promise.race([host.nextRequest().then((request) => ({ request })), call.then((outcome) => ({ outcome }))]);
-		if (first.request === undefined) return settle(first.outcome, input);
-		host.reply(first.request.id, "once");
-		return settle(await call, input);
-	};
-	return {
-		setRoot(next) {
-			host.ctx.location.directory = next;
-		},
-		async approve(scope, items) {
-			for (const { kind, path } of items) await gate({ action: "present", scope, kind, path, summary: `${kind} for ${scope}` });
-			await answered({ action: "approve", scope, kind: items.map(({ kind }) => kind).join(",") });
-		},
-		async accept(scopes) {
-			await answered({ action: "accept", scope: scopes.join(","), source: "case" });
-		},
-		dispatch: async (role, brief) => {
-			await ready;
-			const outcome = await host.call("subagent", { agent: OPENCODE_ROLES[role], description: "case", prompt: brief });
-			return outcome.refused === undefined ? { refused: false } : { refused: true, reason: outcome.refused };
-		},
-		async status(scope) {
-			return parseStatus(await gate({ action: "status", scope }));
-		},
-		recorded(scope, kind) {
-			return latestRecord(readRecord(host.ctx.location.directory), scope, kind)?.digest;
-		},
-	};
-}
-
-const openCodeAdapter = {
-	name: "opencode",
-	read: (cwd, path) => openCodeCall(cwd, "read", { path }),
-	grep: (cwd, dir, glob) => openCodeCall(cwd, "grep", glob === null ? { pattern: "x", path: dir } : { pattern: "x", path: dir, include: glob }),
-	shell: (cwd, command) => openCodeCall(cwd, "shell", { command }),
-	open: openOpenCode,
-};
-
-// --- Claude Code adapter -----------------------------------------------------
-
-// The port's hooks module, driven through its real `register` on the mods host model: a refusal is the hook's
-// `{ deny }`, and the registered `flow_gate` tool answers `{ result }` with the text the model reads. One host per
-// scenario, one fresh host per secret call, as the OpenCode adapter builds one plugin per call.
-const CLAUDE_ROLES = {
-	planner: "flow-planner",
-	executor: "flow-plan-executor",
-	implementer: "flow-implementer",
-	mechanical: "general-purpose",
-	verifier: "flow-evidence-verifier",
-	reader: "Explore",
-};
-
-const CLAUDE_GATE_TOOL = "mcp__fiatcode__flow_gate";
-
-// The engine answers `$.env.get` from the process environment, and the host model answers from an injected map; the
-// tree recipe needs `PATH` to reach git and a temp base for its scratch directory (PLAN.md D5).
-const CLAUDE_ENV = { PATH: process.env.PATH ?? "", TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP };
-
-// A hook's answer as the case table reads it: the `{ deny }` is the refusal, and its absence is the pass.
-function refusalOf(outcome) {
-	return outcome.refused === undefined ? { refused: false } : { refused: true, reason: outcome.refused };
-}
-
-async function claudeCall(cwd, event) {
-	const host = createModHost({ cwd, env: CLAUDE_ENV });
-	registerClaudeCode(host.on);
-	return refusalOf(await host.call("tool.call", event));
-}
-
-function openClaudeCode(root) {
-	let host = createModHost({ cwd: root, env: CLAUDE_ENV });
-	let directory = root;
-	registerClaudeCode(host.on);
-	const gate = async (input) => {
-		const outcome = await host.call("tool.call", { ...input, tool: CLAUDE_GATE_TOOL });
-		if (outcome.refused !== undefined) throw new Error(outcome.refused);
-		assert.ok(Array.isArray(outcome.result), `flow_gate ${JSON.stringify(input)} answered no result`);
-		return outcome.result.map(({ text }) => text).join("\n");
-	};
-	return {
-		setRoot(next) {
-			directory = next;
-			host = createModHost({ cwd: next, env: CLAUDE_ENV });
-			registerClaudeCode(host.on);
-		},
-		async approve(scope, items) {
-			for (const { kind, path } of items) await gate({ action: "present", scope, kind, path, summary: `${kind} for ${scope}` });
-			host.answer("Approve");
-			await gate({ action: "approve", scope, kind: items.map(({ kind }) => kind).join(",") });
-		},
-		async accept(scopes) {
-			host.answer("Record");
-			await gate({ action: "accept", scope: scopes.join(","), source: "case" });
-		},
-		dispatch: async (role, brief) =>
-			refusalOf(
-				await host.call("tool.call", {
-					tool: "Agent",
-					subagent_type: CLAUDE_ROLES[role],
-					description: "case",
-					prompt: brief,
-				}),
-			),
-		async status(scope) {
-			return parseStatus(await gate({ action: "status", scope }));
-		},
-		async recorded(scope, kind) {
-			return latestClaudeRecord(await readClaudeRecord(hostOf(host.$), directory), scope, kind)?.digest;
-		},
-	};
-}
-
-const claudeCodeAdapter = {
-	name: "claude-code",
-	read: (cwd, path) => claudeCall(cwd, { tool: "Read", file_path: path }),
-	grep: (cwd, dir, glob) =>
-		claudeCall(cwd, glob === null ? { tool: "Grep", pattern: "TOKEN", path: dir } : { tool: "Grep", pattern: "TOKEN", path: dir, glob }),
-	shell: (cwd, command) => claudeCall(cwd, { tool: "Bash", command }),
-	open: openClaudeCode,
-};
-
-const adapters = [ompAdapter, openCodeAdapter, claudeCodeAdapter];
+const adapters = [ompAdapter];
 
 // --- Runner ------------------------------------------------------------------
 
@@ -301,73 +137,29 @@ function expectRefusal(result, refuse, name, label) {
 	}
 }
 
-const counts = { secretRead: 0, secretGrep: 0, secretShell: 0, runtimeShell: 0, scenarios: 0, agreed: 0, sameReason: 0 };
-
-// Each secret answer by section, case and adapter, so the ports' refusal sentences can be compared with OMP's own.
-const secretResults = new Map();
-function recordSecret(section, index, label, adapter, result) {
-	const key = `${section} ${index}`;
-	if (!secretResults.has(key)) secretResults.set(key, { label, byAdapter: {} });
-	secretResults.get(key).byAdapter[adapter.name] = result;
-}
+const counts = { secretRead: 0, secretGrep: 0, secretShell: 0, scenarios: 0, agreed: 0 };
 
 for (const adapter of adapters) {
-	for (const [index, { path, refuse, name }] of table.secretRead.entries()) {
+	for (const { path, refuse, name } of table.secretRead) {
 		const result = await adapter.read(SECRET_CWD, path);
 		expectRefusal(result, refuse, name, `${adapter.name} secretRead ${JSON.stringify(path)}`);
-		recordSecret("secretRead", index, JSON.stringify(path), adapter, result);
 		counts.secretRead += 1;
 	}
 }
 
 for (const adapter of adapters) {
-	for (const [index, { dir, glob, refuse, name }] of table.secretGrep.entries()) {
+	for (const { dir, glob, refuse, name } of table.secretGrep) {
 		const result = await adapter.grep(SECRET_CWD, dir, glob);
 		expectRefusal(result, refuse, name, `${adapter.name} secretGrep ${JSON.stringify([dir, glob])}`);
-		recordSecret("secretGrep", index, JSON.stringify([dir, glob]), adapter, result);
 		counts.secretGrep += 1;
 	}
 }
 
 for (const adapter of adapters) {
-	for (const [index, { command, refuse, name }] of table.secretShell.entries()) {
+	for (const { command, refuse, name } of table.secretShell) {
 		const result = await adapter.shell(SECRET_CWD, command);
 		expectRefusal(result, refuse, name, `${adapter.name} secretShell ${JSON.stringify(command)}`);
-		recordSecret("secretShell", index, JSON.stringify(command), adapter, result);
 		counts.secretShell += 1;
-	}
-}
-
-// Where both refuse, the Claude Code sentence is OMP's own, not a copy that could drift word by word.
-for (const [key, { label, byAdapter }] of secretResults) {
-	const omp = byAdapter[ompAdapter.name];
-	const claude = byAdapter[claudeCodeAdapter.name];
-	if (!omp?.refused || !claude?.refused) continue;
-	assert.equal(claude.reason, omp.reason, `${key.split(" ")[0]} ${label}: the claude-code refusal must be OMP's sentence`);
-	counts.sameReason += 1;
-}
-assert.ok(counts.sameReason > 0, "the refusal sentences must be compared on at least one case");
-
-// Shell text that reaches `.flow/runtime`, answered per adapter. OMP's answer is its `tool_call` hooks', which read no
-// shell text for this; its profiles' `*.flow/runtime*` prompt rule is not modelled here. OpenCode refuses on the
-// literal substring, so a split or quoted spelling passes it; Claude Code also reads the quote-removed text and the
-// command's pieces. Where OpenCode and Claude Code both refuse, they give one sentence.
-const RUNTIME_SENTENCE = "Only flow_gate writes .flow/runtime/";
-for (const { command, refuse } of table.runtimeShell) {
-	const reasons = {};
-	for (const adapter of adapters) {
-		const label = `${adapter.name} runtimeShell ${JSON.stringify(command)}`;
-		assert.equal(typeof refuse[adapter.name], "boolean", `${label}: the row must give this adapter's answer`);
-		const result = await adapter.shell(SECRET_CWD, command);
-		expectRefusal(result, refuse[adapter.name], undefined, label);
-		if (result.refused) {
-			assert.ok(result.reason?.includes(RUNTIME_SENTENCE), `${label}: the refusal must say "${RUNTIME_SENTENCE}", got ${JSON.stringify(result.reason)}`);
-			reasons[adapter.name] = result.reason;
-		}
-		counts.runtimeShell += 1;
-	}
-	if (reasons[openCodeAdapter.name] !== undefined && reasons[claudeCodeAdapter.name] !== undefined) {
-		assert.equal(reasons[claudeCodeAdapter.name], reasons[openCodeAdapter.name], `runtimeShell ${JSON.stringify(command)}: the two refusal sentences must be equal`);
 	}
 }
 
@@ -387,7 +179,7 @@ function fixtureRepository(unborn) {
 }
 
 // After an approve or accept, every adapter must have stored the same digest or fingerprint. `recorded` is awaited
-// because a port's record reader is asynchronous (the Claude Code guard reads through its host).
+// because a port's record reader may be asynchronous.
 async function assertRecordedAgree(sessions, scope, kind, label) {
 	const values = [];
 	for (const { adapter, gate } of sessions) values.push([adapter.name, await gate.recorded(scope, kind)]);
@@ -399,9 +191,8 @@ async function assertRecordedAgree(sessions, scope, kind, label) {
 	if (sessions.length > 1) counts.agreed += 1;
 }
 
-// Every adapter gets its own copy of the scenario's repository. The OpenCode plugin and the Claude Code hooks module
-// both keep their record in `.flow/runtime/approvals.log` inside the fixture, so one shared checkout would let the
-// last writer's record answer for the other port and hide a real disagreement between them.
+// Every adapter gets its own copy of the scenario's repository, so one adapter's record cannot answer for another's
+// and hide a real disagreement between them.
 for (const scenario of table.scenarios) {
 	const roots = adapters.map(() => fixtureRepository(scenario.unborn));
 	try {
@@ -464,10 +255,11 @@ for (const scenario of table.scenarios) {
 }
 
 assert.ok(
-	counts.secretRead > 0 && counts.secretGrep > 0 && counts.secretShell > 0 && counts.runtimeShell > 0 && counts.scenarios > 0,
+	counts.secretRead > 0 && counts.secretGrep > 0 && counts.secretShell > 0 && counts.scenarios > 0,
 	"every section must run",
 );
 console.log(
-	`guard cases: ${counts.secretRead} read, ${counts.secretGrep} grep, ${counts.secretShell} shell, ${counts.runtimeShell} runtime shell, ${counts.sameReason} same refusal sentences, ${counts.scenarios} scenarios, ${counts.agreed} recorded agreements`,
+	`guard cases: ${counts.secretRead} read, ${counts.secretGrep} grep, ${counts.secretShell} shell, ${counts.scenarios} scenarios` +
+		(adapters.length > 1 ? `, ${counts.agreed} recorded agreements` : ""),
 );
 console.log(`ok: guard cases (${adapters.map(({ name }) => name).join(", ")})`);

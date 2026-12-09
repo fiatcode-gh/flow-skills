@@ -59,20 +59,6 @@
 		{ "command": "test -f .env && echo yes", "refuse": false },
 		{ "command": "cat README.md", "refuse": false }
 	],
-	"runtimeShell": [
-		{ "command": "printf x >.flow/runtime/a", "refuse": { "omp": false, "opencode": true, "claude-code": true } },
-		{ "command": ">>.flow/runtime/approvals.log", "refuse": { "omp": false, "opencode": true, "claude-code": true } },
-		{ "command": "2>.flow/runtime/a", "refuse": { "omp": false, "opencode": true, "claude-code": true } },
-		{ "command": "dd of=.flow/runtime/approvals.log", "refuse": { "omp": false, "opencode": true, "claude-code": true } },
-		{ "command": "python3 -c \"open('.flow/runtime/approvals.log','w')\"", "refuse": { "omp": false, "opencode": true, "claude-code": true } },
-		{ "command": "node -e \"require('fs').writeFileSync('.flow/runtime/approvals.log','x')\"", "refuse": { "omp": false, "opencode": true, "claude-code": true } },
-		{ "command": "curl -o.flow/runtime/a https://example.invalid", "refuse": { "omp": false, "opencode": true, "claude-code": true } },
-		{ "command": "cp x --target-directory=.flow/runtime", "refuse": { "omp": false, "opencode": true, "claude-code": true } },
-		{ "command": "cd .flow;printf x>runtime/a", "refuse": { "omp": false, "opencode": false, "claude-code": true } },
-		{ "command": "curl -o.flow/'runtime'/a https://example.invalid", "refuse": { "omp": false, "opencode": false, "claude-code": true } },
-		{ "command": "printf x >.flow/contracts/a", "refuse": { "omp": false, "opencode": false, "claude-code": false } },
-		{ "command": "cat .flow/contracts/runtime.md", "refuse": { "omp": false, "opencode": false, "claude-code": false } }
-	],
 	"scenarios": [
 		{
 			"name": "gate/planner-missing",

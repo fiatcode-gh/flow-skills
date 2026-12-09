@@ -2,7 +2,7 @@
 # Parses every PowerShell script in the fixed directory list; no execution.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$files = @(Get-ChildItem -LiteralPath (Join-Path $root 'omp/bin'), (Join-Path $root 'opencode/bin'), (Join-Path $root 'tests') -Filter *.ps1 -File)
+$files = @(Get-ChildItem -LiteralPath (Join-Path $root 'omp/bin'), (Join-Path $root 'tests') -Filter *.ps1 -File)
 $failed = $false
 foreach ($file in $files) {
     $errors = $null
