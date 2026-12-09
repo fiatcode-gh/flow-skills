@@ -31,7 +31,7 @@ $ROOT = [IO.Path]::GetFullPath((Join-Path $HERE '..' '..'))
 # Links into the checkout's previous name are repointed too (renamed from omp-stack on 2026-11-02).
 $OLD_ROOT = Join-Path ([IO.Path]::GetDirectoryName($ROOT)) 'omp-stack'
 $PROFILES = 'openai-codex', 'anthropic', 'commandcode'
-$LINKED = 'AGENTS.md', 'TITLE_SYSTEM.md', 'agents', 'rules', 'skills', 'extensions', 'lib'
+$LINKED = 'AGENTS.md', 'TITLE_SYSTEM.md', 'agents', 'rules', 'skills', 'extensions', 'lib', 'themes'
 $PathCompare = $IsWindows ? [StringComparison]::OrdinalIgnoreCase : [StringComparison]::Ordinal
 
 # Written to the console directly so step functions can print and still return their 0/1 status.

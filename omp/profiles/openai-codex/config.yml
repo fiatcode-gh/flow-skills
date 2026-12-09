@@ -146,7 +146,7 @@ composer:
   shape: rule
 
 theme:
-  dark: titanium
+  dark: okabe-ito-night
   light: light
 
 setupVersion: 2

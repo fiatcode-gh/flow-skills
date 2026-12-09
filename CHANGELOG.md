@@ -2,6 +2,20 @@
 
 Versions follow SemVer as described in the Versioning section of the README.
 
+## 5.0.0 — 2026-12-09
+
+OMP profiles use a colour-blind dark theme, `okabe-ito-night`, which the repository now ships and links into each profile.
+
+### Breaking: action needed
+- OMP: run `./omp/bin/flow-omp install` so each profile gets the new `themes/` link. Without it, OMP cannot find `okabe-ito-night`, falls back to its built-in dark theme and shows a warning. Move any existing real `themes/` directory in a profile aside first; the installer refuses to replace it.
+
+### Added
+- `omp/themes/okabe-ito-night.json`: the Okabe-Ito palette, safe for red-green colour blindness. Diffs and success are blue, errors and removals orange; message, tool and status-line backgrounds are transparent, and the user's prompts sit on a dark blue bar.
+- `flow-omp` and `flow-omp.ps1` link `themes/` like `rules/` and `skills/`, and `verify` checks the link.
+
+### Changed
+- The `openai-codex`, `anthropic` and `commandcode` profile configs set `theme.dark` to `okabe-ito-night`.
+
 ## 4.2.0 — 2026-12-02
 
 Unstarted work has one home: its project's `<Project> Backlog` page. Journals log only work that happened. The author's dashboard and open items are updated separately in the notes space.

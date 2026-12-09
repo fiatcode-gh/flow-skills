@@ -62,7 +62,7 @@ Both installers follow the same rules: they create symlinks, replace only a miss
 omp --profile anthropic        # or openai-codex, commandcode
 ```
 
-The installer links `AGENTS.md`, `rules/`, `agents/`, `skills/`, `extensions/`, `lib/` and the profile's `config.yml` into each of the three profiles, and `keybindings.yml` into the shared agent directory. `omp/profiles/<name>/config.yml` is the source of truth: OMP's settings screen writes through the link into this repository, so review those edits with `git diff`. An existing real `config.yml` is replaced only when it is identical to the template; otherwise the installer warns and exits non-zero. See `docs/MIGRATION.md`.
+The installer links `AGENTS.md`, `rules/`, `agents/`, `skills/`, `extensions/`, `lib/`, `themes/` and the profile's `config.yml` into each of the three profiles, and `keybindings.yml` into the shared agent directory. `omp/profiles/<name>/config.yml` is the source of truth: OMP's settings screen writes through the link into this repository, so review those edits with `git diff`. An existing real `config.yml` is replaced only when it is identical to the template; otherwise the installer warns and exits non-zero. See `docs/MIGRATION.md`.
 
 **MCP servers.** Each harness owns its MCP servers in its own user config; the repository ships only examples, never a live config, and no installer writes one, because it holds credentials. The three examples (`omp/mcp.example.json`, `claude-code/mcp.example.json`, `opencode/mcp.example.jsonc`) list the same servers. For OMP, copy the template into each profile (a copy, not a link) and add the Context7 key:
 
@@ -218,6 +218,7 @@ omp/                          OMP: the canonical doctrine and its setup
   rules/                      always-apply invariants (flow-safety, flow-evidence, flow-artifacts)
   agents/  skills/            task agents and skills
   extensions/  lib/           OMP extensions (flow_gate, evidence guard, credentials guard, AI memory) and support code
+  themes/                     OMP colour themes; okabe-ito-night is the colour-blind dark theme the profiles use
   profiles/<name>/config.yml  per-provider model roles and bash approval prompts
   keybindings.yml  TITLE_SYSTEM.md  mcp.example.json (example only)
   bin/flow-omp                install / verify / doctor

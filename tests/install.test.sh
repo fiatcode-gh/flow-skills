@@ -4,7 +4,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 
-LINKED="AGENTS.md TITLE_SYSTEM.md agents rules skills extensions lib"
+LINKED="AGENTS.md TITLE_SYSTEM.md agents rules skills extensions lib themes"
 
 # Keep the default profile untouched and preseed one named profile with a
 # divergent config. The installer must refuse to replace a customized profile
@@ -157,7 +157,7 @@ rm -rf "$TMP_BAD"
 # not; any other dangling link is still refused.
 TMP_OLD=$(mktemp -d)
 NEW="$TMP_OLD/flow-skills"; OLD="$TMP_OLD/omp-stack"
-mkdir -p "$NEW/omp/bin" "$NEW/omp/agents" "$NEW/omp/rules" "$NEW/omp/skills" "$NEW/omp/extensions" "$NEW/omp/lib"
+mkdir -p "$NEW/omp/bin" "$NEW/omp/agents" "$NEW/omp/rules" "$NEW/omp/skills" "$NEW/omp/extensions" "$NEW/omp/lib" "$NEW/omp/themes"
 cp "$ROOT/omp/bin/flow-omp" "$NEW/omp/bin/flow-omp"
 for name in AGENTS.md TITLE_SYSTEM.md keybindings.yml; do : > "$NEW/omp/$name"; done
 for profile in openai-codex anthropic commandcode; do
@@ -166,13 +166,13 @@ for profile in openai-codex anthropic commandcode; do
 done
 mkdir -p "$TMP_OLD/home/.omp/agent" "$OLD/agent/rules"
 H="$TMP_OLD/home"
-for name in AGENTS.md TITLE_SYSTEM.md agents rules skills extensions lib; do
+for name in $LINKED; do
   ln -s "$OLD/agent/$name" "$H/.omp/profiles/anthropic/agent/$name"   # dangling except rules
 done
 ln -s "$OLD/profiles/anthropic/config.yml" "$H/.omp/profiles/anthropic/agent/config.yml"
 ln -s "$OLD/agent/keybindings.yml" "$H/.omp/agent/keybindings.yml"
 HOME=$H PATH="/usr/bin:/bin" "$NEW/omp/bin/flow-omp" install >/dev/null || { echo 'FAIL: installer refused links into the previous checkout name' >&2; exit 1; }
-for name in AGENTS.md TITLE_SYSTEM.md agents rules skills extensions lib; do
+for name in $LINKED; do
   [ "$(readlink -f "$H/.omp/profiles/anthropic/agent/$name")" = "$(readlink -f "$NEW/omp/$name")" ] || { echo "FAIL: $name not relinked from the previous checkout name" >&2; exit 1; }
 done
 [ "$(readlink -f "$H/.omp/profiles/anthropic/agent/config.yml")" = "$(readlink -f "$NEW/omp/profiles/anthropic/config.yml")" ] || { echo 'FAIL: config.yml not relinked from the previous checkout name' >&2; exit 1; }

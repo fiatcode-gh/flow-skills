@@ -7,6 +7,7 @@ OMP=$(readlink -f "$HERE/..")
 ROOT=$(readlink -f "$HERE/../..")
 # Links into the checkout's previous name are repointed too (renamed from omp-stack on 2026-11-02).
 OLD_ROOT=$(dirname -- "$ROOT")/omp-stack
+LINKED="AGENTS.md TITLE_SYSTEM.md agents rules skills extensions lib themes"
 PROFILES="openai-codex anthropic commandcode"
 
 info() { printf '%s\n' "$*"; }
@@ -96,7 +97,7 @@ install_profile() { # profile dir
   profile=$1 dir=$2
   mkdir -p -- "$dir" || fail "could not create $dir"
   prc=0
-  for name in AGENTS.md TITLE_SYSTEM.md agents rules skills extensions lib; do
+  for name in $LINKED; do
     link_owned "$OMP/$name" "$dir/$name"
   done
   link_config "$profile" "$dir" || prc=1
@@ -129,7 +130,7 @@ verify_profile() { # profile dir
   profile=$1 dir=$2
   prc=0
   info "profile: $profile ($dir)"
-  for name in AGENTS.md TITLE_SYSTEM.md agents rules skills extensions lib; do
+  for name in $LINKED; do
     verify_link "$OMP/$name" "$dir/$name" || prc=1
   done
   verify_link "$OMP/profiles/$profile/config.yml" "$dir/config.yml" || prc=1
