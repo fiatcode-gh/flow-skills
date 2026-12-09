@@ -7,7 +7,7 @@ $ROOT = Split-Path -Parent $PSScriptRoot
 $OMP = Join-Path $ROOT 'omp'
 $FLOW = Join-Path $OMP 'bin/flow-omp.ps1'
 $PWSH = (Get-Process -Id $PID).Path
-$LINKED = 'AGENTS.md', 'TITLE_SYSTEM.md', 'agents', 'rules', 'skills', 'extensions', 'lib'
+$LINKED = 'AGENTS.md', 'TITLE_SYSTEM.md', 'agents', 'rules', 'skills', 'extensions', 'lib', 'themes'
 $PROFILES = 'openai-codex', 'anthropic', 'commandcode'
 $PathCompare = $IsWindows ? [StringComparison]::OrdinalIgnoreCase : [StringComparison]::Ordinal
 $TMP = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) "flow-omp-test-$([guid]::NewGuid().ToString('N'))")).FullName
@@ -279,7 +279,7 @@ exit 0
     $to = New-ScratchHome 'old-root'
     $new = Join-Path $to 'flow-skills'
     $old = Join-Path $to 'omp-stack'
-    foreach ($d in 'bin', 'agents', 'rules', 'skills', 'extensions', 'lib') { New-Item -ItemType Directory -Force -Path (Join-Path $new "omp/$d") | Out-Null }
+    foreach ($d in 'bin', 'agents', 'rules', 'skills', 'extensions', 'lib', 'themes') { New-Item -ItemType Directory -Force -Path (Join-Path $new "omp/$d") | Out-Null }
     Copy-Item -LiteralPath $FLOW -Destination (Join-Path $new 'omp/bin/flow-omp.ps1')
     $newFlow = Join-Path $new 'omp/bin/flow-omp.ps1'
     foreach ($name in 'AGENTS.md', 'TITLE_SYSTEM.md', 'keybindings.yml') { New-Item -ItemType File -Force -Path (Join-Path $new "omp/$name") | Out-Null }
