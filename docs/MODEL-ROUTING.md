@@ -65,36 +65,9 @@ The whole profile runs one model line. DeepSeek V4.1 Flash produces and checks; 
 - **Kimi K3 is not used.** A hands-on review found it close to Opus on simple tasks but failing 36% of trap tasks against 8% for Opus, though the tester built those traps to target Kimi's known weaknesses, so the everyday gap is likely smaller ([MindStudio](https://www.mindstudio.ai/blog/kimi-k3-real-world-coding-review)). Bito's session runs put it at 59.3% overall against DeepSeek's 73.2%, so it is not the better checker either; the acceptance reviewer's job is checking a change.
 - **MiMo V2.6 Pro is not used.** It proved weaker in field use.
 
-DeepSeek V4.1 Flash costs about double at peak hours: 01:00 to 04:00 and 06:00 to 10:00 UTC, Monday to Friday. Schedule long runs outside them when that matters. In long OpenCode sessions DeepSeek can fall into repetition loops ([OpenCode issue 57377](https://github.com/anomalyco/opencode/issues/57377)); `/compact` or a new session usually clears it.
+DeepSeek V4.1 Flash costs about double at peak hours: 01:00 to 04:00 and 06:00 to 10:00 UTC, Monday to Friday. Schedule long runs outside them when that matters. In long sessions DeepSeek can fall into repetition loops; `/compact` or a new session usually clears it.
 
 Authenticate with `COMMAND_CODE_API_KEY` or OMP's login inside `omp --profile commandcode`; never commit the key. Catalog IDs are case-sensitive (`deepseek/deepseek-v4.1-flash`); keep them under review when Command Code changes its catalog.
-
-## Ports
-
-The Claude Code and OpenCode ports route each Flow agent the way OMP routes its role, so a role means the same thing in every harness. Each agent takes the role from `omp/agents/<name>.md`; the COR reviewer exists only in the ports and takes `review_aux`. `tests/validate.py` checks every agent's model and effort, OpenCode's top-level `model` and its `build` agent against the matching OMP profile (`anthropic` for Claude Code and `claude-agent`, `commandcode` for `commandcode`), mapping OMP's Anthropic ids to each port's names.
-
-| Role | Flow agents | Claude Code | OpenCode `claude-agent` | OpenCode `commandcode` |
-|---|---|---|---|---|
-| `default` (Main) | OpenCode `build`, `ask` and `model` | session model | `opus` medium | `deepseek/deepseek-v4.1-flash` high |
-| `plan` | `flow-planner` | `opus` high | `opus` high | `deepseek/deepseek-v4.1-flash` high |
-| `slow` | `flow-acceptance-reviewer` | `opus` high | `opus` high | `deepseek/deepseek-v4.1-flash` high |
-| `execute` | `flow-plan-executor` | `opus` medium | `opus` medium | `deepseek/deepseek-v4.1-flash` high |
-| `task` | `flow-implementer` | `opus` high | `opus` high | `deepseek/deepseek-v4.1-flash` high |
-| `review_aux` | `flow-cor-reviewer`, `flow-ttc-reviewer`, `flow-craft-reviewer`, the three audit agents | `opus` high | `opus` high | `deepseek/deepseek-v4.1-flash` high |
-| `vision` | `flow-evidence-verifier` | not ported | `sonnet` medium | `deepseek/deepseek-v4.1-flash` high |
-
-The OpenCode `opencode` profile stays on `opencode/big-pickle` for every agent, with no effort, until models are picked for it.
-
-**Claude Code.** `model` and `effort` sit in each agent's frontmatter.
-
-**OpenCode.** OpenCode 2.2.5 calls an effort a *variant* (`low`, `medium`, `high`, `xhigh`, `max`). Two probes showed where a variant takes effect:
-
-- `agent.<name>.variant` is applied. For `claude-agent` the spawned `claude` process runs with `--effort=<variant>`; for `commandcode` the request body carries `reasoning_effort`.
-- A `#variant` suffix on the top-level `model` or on an agent's `model` is ignored, and an agent `model` with a `#` suffix does not resolve at all. Only the `-m provider/model#variant` flag honours it.
-
-So a profile sets `variant` next to `model` on each agent. The top-level `model` cannot carry an effort, so the profile also overrides the built-in `build` agent (OpenCode's default primary agent) with Main's model and variant. `build` must use the top-level `model`.
-
-`commandcode` is a built-in OpenCode provider with both profile models in its catalog and a `low`/`high`/`max` variant ladder, so the profile has no `provider` block. The key comes from OpenCode's own credential store (`/connect`, provider `commandcode`) and never appears in the repository. `tests/validate.py` requires `build` in each profile with an OMP counterpart, rejects any `apiKey` or `headers` object in a profile, and any `provider` block for another provider id.
 
 ## Routing principle
 

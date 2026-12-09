@@ -14,7 +14,6 @@ function Step([string]$name, [scriptblock]$body) {
 # Git Bash only, never `bash` from PATH (on Windows that can be WSL's System32 bash.exe).
 function Resolve-GitBash {
     $candidates = [System.Collections.Generic.List[string]]::new()
-    if ($env:OPENCODE_GIT_BASH_PATH) { $candidates.Add($env:OPENCODE_GIT_BASH_PATH) }
     # Two levels above git.exe is the Git root for both Git\cmd\git.exe and Git\mingw64\bin\git.exe.
     $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($git) {
@@ -43,11 +42,6 @@ if ($IsWindows) {
 
 Step 'validator' { uv run --with pyyaml python tests/validate.py }
 Step 'flow-omp.test.ps1' { & $PWSH -NoProfile -File tests/flow-omp.test.ps1 }
-Step 'flow-opencode.test.ps1' { & $PWSH -NoProfile -File tests/flow-opencode.test.ps1 }
-Step 'claude-code-record.test.mjs' { & node --no-warnings --experimental-strip-types tests/claude-code-record.test.mjs }
-Step 'claude-code-flow-guard.test.mjs' { & node --no-warnings --experimental-strip-types tests/claude-code-flow-guard.test.mjs }
-Step 'claude-code-publication.test.mjs' { & node --no-warnings --experimental-strip-types tests/claude-code-publication.test.mjs }
 Step 'flow-exclude.test.sh' { & $bash tests/flow-exclude.test.sh }
-Step 'session-start.test.sh' { & $bash tests/session-start.test.sh }
 
 Write-Output 'ok: Windows suite'

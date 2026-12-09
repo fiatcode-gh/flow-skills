@@ -2,6 +2,38 @@
 
 Versions follow SemVer as described in the Versioning section of the README.
 
+## 6.0.0 — 2026-12-09
+
+This repository now maintains Flow for OMP and Open WebUI only. The Claude Code and OpenCode ports are gone; a new guide, `docs/PORTING.md`, tells an agent how to port Flow to another harness. Tag `v4.2.0` ships both ports, in `claude-code/` and `opencode/`.
+
+### Breaking: action needed
+- Claude Code: uninstall the plugin and the marketplace. The installed copy no longer gets updates.
+
+  ```sh
+  claude plugin uninstall fiatcode@flow-skills
+  claude plugin marketplace remove flow-skills
+  ```
+
+- OpenCode: remove the links `flow-opencode install` made under `~/.config/opencode/`: `AGENTS.md`, `skills`, `agents`, `profiles`, `opencode.json` and `plugins/flow-guard`. Remove only links that point into this checkout; real files such as `cli.json` and `opencode.jsonc` stay. From the checkout:
+
+  ```sh
+  d=${XDG_CONFIG_HOME:-$HOME/.config}/opencode
+  for f in "$d/AGENTS.md" "$d/skills" "$d/agents" "$d/profiles" "$d/opencode.json" "$d/plugins/flow-guard"; do
+    case $(readlink "$f" 2>/dev/null) in "$(pwd -P)"/opencode/*) rm "$f" ;; esac
+  done
+  ```
+
+  On Windows, delete the same links under `%USERPROFILE%\.config\opencode`. To keep using a port, check out `v4.2.0` and install it from there.
+
+### Added
+- `docs/PORTING.md`: what carries over from `omp/`, what each OMP mechanic does and what a port must provide, the five behaviors a port enforces in code, how to verify a port, and where the reference ports live.
+
+### Removed
+- `claude-code/`, `opencode/` and `.claude-plugin/marketplace.json`, with their tests, budget entries, validator checks and CI steps. The Windows CI job no longer installs OpenCode or Node.
+- `docs/OPENCODE-COMPATIBILITY.md`, and the port sections of `docs/EXTERNAL-INTEROP.md`, `docs/MODEL-ROUTING.md` and `docs/WINDOWS.md`.
+- The version copy in the plugin's `plugin.json`. The version now shows in `VERSION`, the Open WebUI first line and `doctor` only.
+- The `runtimeShell` cases in `tests/fixtures/guard-cases.json`, which only the ports' shell checks answered; the guard case table now runs against OMP alone.
+
 ## 5.0.0 — 2026-12-09
 
 OMP profiles use a colour-blind dark theme, `okabe-ito-night`, which the repository now ships and links into each profile.

@@ -1,6 +1,5 @@
-// The publication corpus both matchers prove: tests/bash-patterns.test.mjs runs it through the profiles' own
-// `bash.patterns`, and tests/claude-code-publication.test.mjs through the Claude Code port's `publishingSegment`.
-// One module, so the two proofs cannot drift apart (review CRF-13).
+// The publication corpus: tests/bash-patterns.test.mjs runs it through the profiles' own `bash.patterns`.
+// It is a module of its own so a port's publication matcher can be proved against the same commands.
 
 // Every publication command the flow-review references use, plus adversarial
 // spellings of the same writes.
