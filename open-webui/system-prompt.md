@@ -1,4 +1,4 @@
-Flow 6.0.0
+Flow 6.1.0
 
 # Chat rules
 
