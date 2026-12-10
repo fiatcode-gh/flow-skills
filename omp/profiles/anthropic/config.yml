@@ -138,15 +138,13 @@ statusLine:
 colorBlindMode: true
 tui:
   codexResetFireworks: true
-  textSizing: true
-  completeScrollback: false
 cycleOrder:
   - smol
   - default
   - slow
 dev:
   autoqaConsent: denied
-display:
-  shimmer: classic
 update:
   auto: true
+compaction:
+  thresholdPercent: 40

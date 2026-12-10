@@ -192,3 +192,6 @@ dev:
 
 codexResets:
   autoRedeem: "no"
+
+update:
+  auto: true
