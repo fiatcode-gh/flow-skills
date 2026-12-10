@@ -14,7 +14,7 @@ One review doctrine, four modes. Determine the mode first. Load its reference wh
 
 `references/review-lenses.md` is the standard of record for change reviews. `references/audit-lenses.md` defines whole-tree audit lenses.
 
-All Flow-created temporary review state follows the shared `review_tmp` convention in `references/github-operations.md`. Do not invent fixed `/tmp` paths for packets, payloads, disposable worktrees or other review scratch state.
+All Flow-created temporary review state follows the shared `review_tmp` convention in `references/github-operations.md`.
 
 ## Shared evidence contract
 
@@ -32,14 +32,15 @@ All Flow-created temporary review state follows the shared `review_tmp` conventi
 ## Change-lens selection
 
 - Run COR and CRF always for the initial coherent change review.
+- Exception: a PR that changes only documents (design docs, plans, specs) gets only COR, against the code it describes. Skip CRF, TTC and SEC with that reason.
 - Run TTC only when executable behavior/tests/validation/migrations/types/schemas/contracts changed.
 - Run SEC only when a real security boundary is involved (authentication/authorization, secrets, cryptography, payments, destructive operations, untrusted-input boundaries, privileged filesystem/process/network access, etc.).
 - Route COR to bundled `reviewer`, TTC to `flow-ttc-reviewer` and CRF to `flow-craft-reviewer`.
 - Route SEC to built-in `security-reviewer`, or to native `security_scan` when a dedicated scan is warranted.
 - Do not pass concrete model names.
 - Before spawning specialists, record an explicit disposition for all four change lenses: `COR run`, `CRF run`, then `TTC run/skip + reason` and `SEC run/skip + reason`.
-- Reasons should cite the changed surface/risk, not cost alone.
-- The disposition can stay concise in controller reasoning/work notes. It is an auditability guard, not a user-facing checklist.
+- Reasons cite the changed surface or risk, not cost alone. On a re-review, name each lens you do not re-run and why.
+- Keep the disposition in your work notes. It is an audit guard, not a user-facing checklist.
 - Run applicable lenses in parallel and blind to one another.
 - After fixes:
   - do **not** automatically repeat every original lens;
@@ -47,7 +48,6 @@ All Flow-created temporary review state follows the shared `review_tmp` conventi
   - also re-run any lens newly made applicable by the fix's changed surface;
   - repeat COR/the full lens set only when the corrections materially changed the reviewed design/behavior/risk or the original review target moved substantially.
 - Main's final verification is separate from specialist re-review.
-- At a user-facing review checkpoint, state the review outcome and the next action.
 - If findings are actionable and locally authorized, route fixes rather than stopping at a passive summary.
 - If review is clean, continue to final verification/integration or state the exact user gate that remains.
 
