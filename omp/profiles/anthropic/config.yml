@@ -151,3 +151,9 @@ compaction:
 providers:
   anthropic:
     slowMode: auto
+error:
+  notify: "on"
+display:
+  subagentLivePreview: true
+input:
+  confirmExit: double

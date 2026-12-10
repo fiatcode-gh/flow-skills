@@ -148,3 +148,9 @@ update:
   auto: true
 compaction:
   thresholdPercent: 40
+error:
+  notify: "on"
+display:
+  subagentLivePreview: true
+input:
+  confirmExit: double

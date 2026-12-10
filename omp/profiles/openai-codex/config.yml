@@ -195,3 +195,10 @@ codexResets:
 
 update:
   auto: true
+
+error:
+  notify: "on"
+display:
+  subagentLivePreview: true
+input:
+  confirmExit: double
