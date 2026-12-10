@@ -1,6 +1,6 @@
 ---
 name: flow-integrating
-description: Use when implementation is locally complete and the user must decide how to integrate it; require fresh final evidence, reconcile scope, assess reviewability, then present merge/PR/keep/split choices without acting remotely first.
+description: Use before any push, PR, merge or deploy of finished Flow work, and when implementation is locally complete and the user must decide how to integrate it; run `flow_gate action=status` first for gated work, require fresh final evidence, reconcile scope, assess reviewability, then present merge/PR/keep/split choices without acting remotely first.
 ---
 
 # Flow integrating
@@ -9,11 +9,13 @@ Integration belongs to the user.
 
 ## 1. Prove local completion
 
+When the work has a Flow gate scope, first run `flow_gate action=status` for it. Any `stale` line is a blocker. A `missing` line for a kind the work never used is expected: `plan` for `Plan: NONE` work, `implementation` for planned work.
+
 Ensure the appropriate final test/build/lint/format/static gates cover the **current final tree/head** and inspect the final diff/status.
 
 Do not rerun an expensive final command merely because control moved into this skill. Reuse fresh proof by the `flow-evidence` rule.
 
-Reconcile the result against the governing request/spec/approved plan. Name omissions/deviations rather than silently redefining done. When the work has a Flow gate scope, run `flow_gate action=status` for it before presenting integration choices. Any `stale` line is a blocker. A `missing` line for a kind the work never used is expected: `plan` for `Plan: NONE` work, `implementation` for planned work.
+Reconcile the result against the governing request/spec/approved plan. Name omissions/deviations rather than silently redefining done.
 
 ## 2. Record the decisions
 
