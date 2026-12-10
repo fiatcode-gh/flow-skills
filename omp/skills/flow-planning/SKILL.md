@@ -5,16 +5,15 @@ description: Use after the governing WHAT/WHY contract is approved when conseque
 
 # Flow planning
 
-Flow planning turns an approved contract or specification into an **execution-grade plan**. The goal is decision completeness, not document volume: pay for consequential judgment once, record it durably, and let implementation mostly follow the plan.
+Flow planning turns an approved contract or specification into an **execution-grade plan**: decision-complete, not long. Pay for consequential judgment once and record it, so implementation mostly follows the plan.
 
-- Use this skill when the implementer would otherwise decide something material: file/module ownership, interfaces, state/data flow, error semantics, compatibility behavior, test shape, performance/lifetime constraints, or integration order.
+- Use this skill when the implementer would otherwise decide something material (section 2 lists what).
 - Skip it when the approved contract and repository patterns already make the implementation obvious (`Plan: NONE`, `flow-execution` section 1). Tiny work, as defined there, needs no contract either.
 
 ## 1. Establish the planning boundary
 
 - Read the approved governing contract/spec, current source seams, tests, project rules, branch/worktree state and any validated external planning handoff.
 - For substantial work, `flow-design` forms the WHAT/WHY contract and gets it approved before this skill begins.
-- Planning carries no implementation authorization.
 - Write `.flow/plans/<slug>/PLAN.md` plus `plan-tasks/01-<task>.md`, `02-<task>.md` and so on. The `flow-artifacts` rule owns the exclude guard and the lifecycle.
 - Make `## In-scope amendments` the last line of `PLAN.md`, with nothing under it (section 6).
 - A compact one-file `PLAN.md` is fine when it stays readable and no worker needs a sliced brief.
@@ -32,7 +31,7 @@ Flow gate:
 - Contract: <path to the approved contract>
 ```
 
-- `flow-governance-guard` rejects the dispatch when the contract approval is missing or its digest no longer matches the current artifact. Example: the contract was edited after approval.
+- `flow-governance-guard` rejects the dispatch when the contract approval is missing or its digest no longer matches the current artifact.
 - Main owns the governing contract, validates the planner's receipt and owns plan acceptance.
 - Main does not write substantial consequential HOW itself.
 - Main may write a plan amendment itself only when it stays inside one task and changes no interface or locked decision that another task shares. Example: a wrong test command in task 03 → Main may fix it; a function signature that task 04 also uses → `flow-planner`.
@@ -59,7 +58,7 @@ An execution-grade plan settles, where applicable:
 - explicit non-goals and forbidden scope expansion.
 
 - Use exact symbols, file paths and repository-native commands.
-- Include code/pseudocode only where an exact recipe prevents rediscovery. Do not paste large code just to look complete.
+- Include code/pseudocode only where an exact recipe prevents rediscovery, never to look complete.
 
 Right-sized tasks:
 
@@ -75,8 +74,7 @@ Right-sized tasks:
 Fresh-executor capsule:
 
 - Make each `plan-tasks/*.md` a **fresh-executor capsule**: a new executor session starts from it without any earlier worker transcript or context.
-- Give it current paths/symbols/preconditions, locked decisions, proof commands and the expected handoff state.
-- State the starting repository condition and the compact completion receipt the next controller should receive.
+- Give it current paths/symbols/preconditions, the starting repository condition, locked decisions, proof commands, the expected handoff state and the compact receipt to return.
 - When a task depends on an earlier task, depend on repository state/artifacts and named proof, not remembered conversation.
 
 ## 3. Define executor discretion
@@ -104,7 +102,7 @@ The executor may recognize a bad plan. It may not silently redesign it.
 
 ## 4. Plan quality gate — move review left
 
-Before the plan becomes execution-grade, check it against the normal review concerns. This is one integrated planning gate, not four automatic reviewer dispatches.
+Before the plan becomes execution-grade, check it against the normal review concerns. This is one planning gate, not four reviewer dispatches.
 
 - **COR** — invariants, ownership, edge/error paths, integration and consequential failure modes are decided.
 - **TTC** — changed behavior maps to named tests/proofs, including negative/boundary/compatibility cases where applicable. Expected Red evidence is stated.
@@ -137,10 +135,11 @@ When any of these fails, keep the artifact as strategy/draft and route the unres
 - End your turn after the chat presentation. Call `flow_gate` only after the user agrees.
 - Then bind that approval with `flow_gate`: call `present` for `kind=plan` with the same Flow scope, the exact `PLAN.md` path and a one-line `summary` of what the user approves. Then call `approve`.
 - `flow-execution` section 1 says what does not count as plan approval.
-- A recorded prior approval stays valid while the approved plan is materially unchanged.
 - Log every amendment in `PLAN.md` as one line: the task and the change.
 - An amendment is in-scope when it stays inside the approved contract and changes no locked decision, shared interface or acceptance criterion. Log it under `## In-scope amendments`. The guard leaves the lines under that heading out of the plan digest, so the approval stays current with no new prompt.
 - Log every other amendment above that heading. It changes the digest, and the guard blocks writer dispatch. Show the amended plan in chat, end your turn, then present and approve it again. Example: a changed locked decision.
+- A plan reading that narrows, relaxes or overrides a contract clause is a contract amendment; a reading the contract already allows is not. Example: for "every export format", a CSV-only plan needs an amendment; for "an export format", picking CSV does not.
+- For such an amendment, the planner names it in its receipt. Main amends the contract text and shows the amended clause in chat with the plan. One yes covers both: `present` each, then one `approve kind=contract,plan`.
 - Then `flow-execution` routes each writer (section 2), orders and isolates the tasks (section 3) and writes the briefs (section 4).
 
 ## External handoffs
