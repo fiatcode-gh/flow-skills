@@ -148,3 +148,6 @@ update:
   auto: true
 compaction:
   thresholdPercent: 40
+providers:
+  anthropic:
+    slowMode: auto
