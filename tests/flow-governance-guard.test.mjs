@@ -1530,15 +1530,24 @@ try {
 		}
 
 		let flowGate2;
+		let toolCall2;
 		guardExtension({
 			zod: z,
 			registerTool(definition) {
 				if (definition.name === "flow_gate") flowGate2 = definition;
 			},
-			on() {},
+			on(event, handler) {
+				if (event === "tool_call") toolCall2 = handler;
+			},
 		});
 		const fresh = (await flowGate2.execute("gate-fresh", { action: "status", scope: "wt-a" }, undefined, undefined, { cwd: main, hasUI: true })).content[0].text;
 		assert.match(fresh, /contract: current/, "a fresh instance must find the scope in a linked worktree");
+		const acceptInput = { action: "accept", scope: "wt-a", source: "x" };
+		assert.equal(await toolCall2({ toolName: "flow_gate", input: acceptInput }, { cwd: main, hasUI: true }), undefined, "the guard must not block flow_gate");
+		assert.ok(
+			flowGate2.formatApprovalDetails(acceptInput).join("\n").includes(wtReal),
+			"the accept prompt must name a discovered linked worktree it will bind",
+		);
 
 		const cleared = (await gateIn(main, { action: "clear", scope: "wt-a" })).content[0].text;
 		assert.equal(stateIn(wt).scopes["wt-a"], undefined, "clear must remove the worktree's record");
@@ -1578,6 +1587,8 @@ try {
 	{
 		const { dir } = governedRepo();
 		assert.doesNotMatch((await gateIn(dir, { action: "status", scope: "single" })).content[0].text, /Repository:/);
+		assert.equal(await toolCall({ toolName: "flow_gate", input: {} }, { cwd: dir, hasUI: true }), undefined);
+		assert.doesNotMatch(flowGate.formatApprovalDetails({ action: "accept", scope: "single", source: "x" }).join("\n"), /Repository/);
 	}
 
 	// A push or PR aimed at a repository whose every recorded acceptance is stale is refused before it runs.

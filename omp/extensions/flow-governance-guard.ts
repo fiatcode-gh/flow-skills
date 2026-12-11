@@ -1165,6 +1165,9 @@ export default function (pi: ExtensionAPI) {
 	const presentations = new Map<string, Presentation>();
 	// Scopes this session approved in a repository other than its own checkout, and where.
 	const scopeRoots = new Map<string, string>();
+	// The session directory from the latest tool call: the approval prompt gets no context of its own,
+	// and every tool call reaches extensions before its prompt is shown.
+	let sessionCwd: string | undefined;
 	const z = pi.zod;
 
 	// Each target's presentation, still unchanged, or the reason the whole approve must be refused.
@@ -1306,14 +1309,17 @@ export default function (pi: ExtensionAPI) {
 			const action = gateAction(input);
 			if (action === "accept") {
 				const summary = getString(input, "summary");
-				const scopes = listParam(input, "scope");
-				const remembered = scopes.map((scope) => scopeRoots.get(scope));
-				const repository =
-					getString(input, "repo") ??
-					(scopes.length > 0 && remembered.every((root) => root !== undefined) ? [...new Set(remembered)].join(", ") : undefined);
+				const cwd = sessionCwd ?? process.cwd();
+				const sessionRoot = tryRepoRoot(cwd);
+				let root: string | undefined;
+				try {
+					root = targetRoot(input, listParam(input, "scope"), cwd, sessionRoot);
+				} catch {
+					// execute reports the same error and records nothing.
+				}
 				return [
 					...(summary ? [field("Summary", summary)] : []),
-					...(repository ? [field("Repository", repository)] : []),
+					...(root !== undefined && root !== sessionRoot ? [field("Repository", root)] : []),
 					field("Source", getString(input, "source") ?? ""),
 					field("Effect", "stays current across commits of this tree; goes stale when the tree changes"),
 				];
@@ -1530,6 +1536,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("tool_call", async (event, ctx) => {
+		sessionCwd = ctx.cwd;
 		if (event.toolName === "bash") {
 			const input = event.input as ToolInput;
 			const cwd = input.cwd;
