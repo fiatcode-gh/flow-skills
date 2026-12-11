@@ -1,6 +1,6 @@
 # Changelog
 
-Versions follow SemVer as described in the Versioning section of the README.
+Versions follow SemVer as described in the Versioning section of `docs/REFERENCE.md`.
 
 ## 6.1.0 — 2026-12-11
 
@@ -8,8 +8,10 @@ Flow closes the doctrine gaps behind the slips that recurred on the 2026-12-10 f
 
 ### Added
 - The governance guard refuses `git push`, `gh pr create` and `gh pr merge` aimed at a repository whose recorded acceptances are all stale, and names the stale scopes.
+- The flow-skills mark, icon and favicon in `icons/`, light and dark; the README shows the mark.
 
 ### Changed
+- The README is now a short front page; its long sections moved to `docs/GETTING-STARTED.md`, `docs/INSTALL.md`, `docs/ADAPTING.md` and `docs/REFERENCE.md`.
 - `flow-execution`: operations work (server restarts and config, image bumps and deploys, history rewrites and force pushes, repository and registry deletions) runs in its own lane: a contract and a `Plan: NONE` route that names Main, the recovery checkpoint first, and a yes for each remote or destructive command or batch. It is never tiny.
 - `flow-execution`: on planned work, every multi-step acceptance capture goes to `flow-evidence-verifier`: device, emulator, browser, headless harness and live-host checks. Main keeps one short observation after `accept`. The verifier may drive a live host or headless harness its brief authorizes.
 - `flow-execution`: the recovery checkpoint also comes before the dispatch of a plan task whose executor runs device, emulator or live-host commands.

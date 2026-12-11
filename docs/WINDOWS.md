@@ -37,11 +37,11 @@ The links go to `%USERPROFILE%\.omp\profiles\<profile>\agent`, and the shared `%
 
 **When Windows refuses symlinks.** Before it changes anything, `install` tries to create a throwaway link in the temp folder. If Windows says the privilege is missing, it stops with `error: cannot create symlinks: enable Windows Developer Mode (Settings > System > For developers) or run this from an elevated PowerShell; nothing was changed`. Turn on Developer Mode, or open an elevated PowerShell, and run `install` again. Flow never falls back to copies or hard links, because both drift silently when the checkout changes.
 
-**Launcher on `PATH`.** Link the `.ps1` file into a folder on `PATH`:
+**Launcher on `PATH`.** Link the `.ps1` file into a folder on `PATH`. Run this from the clone, or set `$repo` to its path:
 
 ```powershell
 $bin = "$HOME\.local\bin"; New-Item -ItemType Directory -Force $bin | Out-Null
-$repo = "$HOME\Development\Projects\fiatcode-gh\flow-skills"
+$repo = (Get-Location).Path   # the flow-skills clone
 [IO.File]::CreateSymbolicLink("$bin\flow-omp.ps1", "$repo\omp\bin\flow-omp.ps1")
 # then add $bin to your user PATH
 ```
