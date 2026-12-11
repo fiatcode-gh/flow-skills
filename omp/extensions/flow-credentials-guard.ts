@@ -5,9 +5,11 @@
  * is a `bash` or `eval` call whose text would print one; loading the file into a program stays allowed. The guard
  * refuses and never asks, in every session, headless subagents included. Stateless: it reads only the tool input.
  * It is a backstop for the common shapes, not a sandbox (misses: docs/OMP-COMPATIBILITY.md).
- * `bash` text is read as shell words (omp/lib/shell-words.ts) and `eval` code by its string literals; text either
- * reader cannot read falls back to the old text scan. The guard also refuses the CLIs that show a stored credential:
- * `claude mcp get`, `gh auth token`, bare `printenv` and bare `env`.
+ * `bash` text is read as shell words (omp/lib/shell-words.ts) and `eval` code by its string literals. A credentials
+ * name is cleared only where that reading shows it is not printed or run (a search pattern, prose, a data heredoc
+ * written to a file, the loader idiom, a comment, a nested script judged clean); every other mention is judged by the
+ * old text scan, and text either reader cannot read goes to that scan whole. The guard also refuses the CLIs that
+ * show a stored credential: `claude mcp get`, `gh auth token`, bare `printenv` and bare `env`.
  */
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -28,7 +30,7 @@ import { expandToolPath, nonFileUrlPath } from "../lib/tool-path.ts";
 
 type ToolInput = Record<string, unknown>;
 
-// Rule 1: what a credentials file is, decided on the last segment of an absolute path.
+// What a credentials file is, decided on the last segment of an absolute path.
 const EXAMPLE_NAME = /(?:^|[._-])(?:example|sample)(?:[._:-]|$)/i;
 const CREDENTIALS_EXTENSIONS: Record<string, true> = {
 	"": true,
@@ -60,7 +62,7 @@ function isCredentialsFile(absolute: string): boolean {
 	return KEY_EXTENSION.test(name) && !PUBLIC_KEY_NAME.test(name);
 }
 
-// Rule 2: a `read` or `grep` path, as written and without a trailing selector chain (`:1-20`, `:raw`), expanded the
+// A `read` or `grep` path, as written and without a trailing selector chain (`:1-20`, `:raw`), expanded the
 // way OMP expands it, plus its symlink target when it exists. Returns the credentials file it names, if any.
 const SELECTOR_CHAIN = /(?::[^/:]*)+$/;
 
@@ -102,7 +104,7 @@ function grepCredentialsFile(cwd: string, raw: string): string | undefined {
 	return undefined;
 }
 
-// Rule 3: `bash` and `eval` text. Each path-like word that names a credentials file is a hit; its context decides.
+// `bash` and `eval` text. Each path-like word that names a credentials file is a hit; its context decides.
 const PATH_WORD = /[A-Za-z0-9_.~$\/{}@%+-]+/g;
 const OUTPUT_TARGET = />\s*["']?$/;
 // A search pattern: the hit follows the search word and its flags, or sits inside the still-open quote that starts
@@ -112,8 +114,15 @@ const SOURCED = /(?:^|[\s;(&|])(?:\.|source)\s+["']?$/;
 const QUIET_SOURCE = /^["']?\s*(?:&>\s*\/dev\/null|>\s*\/dev\/null\s+2>\s*(?:&1|\/dev\/null))/;
 const INPUT_REDIRECT = /<\s*["']?$/;
 const HEREDOC = /<<\s*["']?$/;
-const READER_WORD =
-	/(?:^|[\s("'`$|;&\/])(?:cat|tac|nl|head|tail|less|more|bat|batcat|grep|egrep|fgrep|rg|ag|ack|sed|awk|gawk|cut|sort|uniq|jq|yq|xxd|od|hexdump|strings|base64|base32|diff|paste|column|fold|tee|dd|show|blame|cat-file)(?=\s)/;
+// The commands that print a file they are given, for the shell-word walker and the text scan alike.
+const READER_NAMES = [
+	...["cat", "tac", "nl", "head", "tail", "less", "more", "bat", "batcat", "grep", "egrep", "fgrep", "rg", "ag", "ack"],
+	...["sed", "awk", "gawk", "cut", "sort", "uniq", "jq", "yq", "xxd", "od", "hexdump", "strings", "base64", "base32"],
+	...["diff", "paste", "column", "fold", "tee", "dd", "show", "blame", "cat-file", "mawk", "nawk", "gojq", "jaq"],
+];
+const READER_WORD = new RegExp(
+	`(?:^|[\\s("'\`$|;&\\/])(?:${READER_NAMES.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?=\\s)`,
+);
 const READ_CALL = /(?:\b(?:open|read\w*|file_get_contents|slurp)|\.file)\s*\(/;
 
 function expandWord(word: string): string {
@@ -167,66 +176,85 @@ function hitPrints(text: string, start: number, end: number, shell: boolean): bo
 	return READ_CALL.test(text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd));
 }
 
-// The old regex scan over raw text: the fallback for shell text the lexer cannot read and code the literal tokenizer
-// cannot read.
-function legacyPrintedFile(text: string, cwd: string, shell: boolean): string | undefined {
+// The old regex scan over raw text: the judge of every mention no clearance covers, and the whole verdict for shell
+// text the lexer cannot read and code the literal tokenizer cannot read. A match whose start offset `skip` accepts is
+// ignored.
+function legacyPrintedFile(
+	text: string,
+	cwd: string,
+	shell: boolean,
+	skip?: (offset: number) => boolean,
+): string | undefined {
 	for (const match of text.matchAll(PATH_WORD)) {
+		const start = match.index ?? 0;
+		if (skip?.(start)) continue;
 		const word = match[0].replace(/[.,:]+$/, "");
 		if (word === "") continue;
 		const absolute = resolve(cwd, expandWord(word));
 		if (!isCredentialsFile(absolute)) continue;
-		const start = match.index ?? 0;
 		if (hitPrints(text, start, start + match[0].length, shell)) return basename(absolute);
 	}
 	return undefined;
 }
 
-// Rule 3, bash: the text read as shell words. Each command is judged by what its words run, so a credentials name
-// only counts where the command would print that file.
+// `bash` text read as shell words. Each command is judged by what its words run; a credentials name in a word is
+// cleared only where the command shows it is not printed or run, and every name left uncleared goes to the text scan.
 type Scan = { cwd: string; isolated: boolean; depth: number; vars: Map<string, string> };
 type Hit = { kind: "file"; name: string } | { kind: "cli"; name: string };
+// Offsets into the judged text, `end` exclusive.
+type Span = { start: number; end: number };
+// One text judged on its own: its commands, whether printed text there may reach a command that runs it, and the
+// spans its commands cleared.
+type Unit = { pipelines: ShellPipeline[]; gated: boolean; cleared: Span[] };
+type Runner = { kind: "shell" } | { kind: "code"; language: "py" | "js" };
+
+const names = (list: string[]): Record<string, true> => Object.fromEntries(list.map((name) => [name, true]));
 
 const MAX_DEPTH = 8;
-const SHELLS: Record<string, true> = { bash: true, sh: true, zsh: true, dash: true, ksh: true, fish: true };
-const SHELL_SCRIPT_OPTION = /^-[A-Za-z]*c[A-Za-z]*$/;
-const SSH_ARGUMENT_OPTIONS: Record<string, true> = Object.fromEntries(
-	["-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w"].map(
-		(option) => [option, true],
-	),
+const SHELLS = names(["bash", "sh", "zsh", "dash", "ksh", "fish"]);
+const SSH = names(["ssh"]);
+const STDIN_RUNNERS = names(["ssh", "xargs", "sudo", "su"]);
+const SSH_ARGUMENT_OPTIONS = names(
+	["-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w"],
 );
 const INTERPRETER = /^(?:python[0-9.]*|node|bun|deno|perl|ruby|php)$/;
-const JS_INTERPRETERS: Record<string, true> = { node: true, bun: true, deno: true };
-const CODE_OPTIONS: Record<string, true> = { "-c": true, "-e": true, "-r": true, "-p": true, "--eval": true, "--print": true };
-const READERS: Record<string, true> = Object.fromEntries(
-	[
-		...["cat", "tac", "nl", "head", "tail", "less", "more", "bat", "batcat", "grep", "egrep", "fgrep", "rg", "ag", "ack"],
-		...["sed", "awk", "gawk", "cut", "sort", "uniq", "jq", "yq", "xxd", "od", "hexdump", "strings", "base64", "base32"],
-		...["diff", "paste", "column", "fold", "tee", "dd", "show", "blame", "cat-file", "mawk", "nawk", "gojq", "jaq"],
-	].map((reader) => [reader, true]),
+const JS_INTERPRETERS = names(["node", "bun", "deno"]);
+const JS_CODE_OPTIONS = ["-e", "-p", "--eval", "--print", "-pe"];
+const READERS = names(READER_NAMES);
+const GREP_READERS = names(["grep", "egrep", "fgrep", "ag", "ack", "rg"]);
+const JQ_READERS = names(["jq", "yq", "gojq", "jaq"]);
+const SED_READERS = names(["sed"]);
+const AWK_READERS = names(["awk", "gawk", "mawk", "nawk"]);
+const YQ_SUBCOMMANDS = names(["eval", "e", "eval-all", "ea"]);
+// A jq/yq program that loads a file is no clearance: the text scan judges it.
+const PROGRAM_LOADS = /\b(?:load\w*|import|include)\b/;
+// Commands a pipe may feed without running what they read.
+const PROSE_FILTERS = names([
+	...["head", "tail", "cat", "tac", "nl", "grep", "egrep", "fgrep", "rg", "sort", "uniq", "wc", "cut", "tr"],
+	...["column", "fold", "tee", "less", "more", "jq"],
+]);
+// A literal starting with one of these (or a reader, shell or interpreter) is a command, not prose.
+const COMMAND_WORDS = names([
+	...["ssh", "eval", ".", "source", "sudo", "su", "env", "printenv", "timeout", "xargs", "nohup", "nice", "command"],
+	...["builtin", "exec", "docker", "kubectl", "git", "cd", "claude", "gh", "set", "export", "watch", "parallel"],
+]);
+// Commands next to a loader source that could show what it loaded.
+const LOADER_BREAKERS = names(
+	["echo", "printf", "env", "printenv", "export", "declare", "typeset", "readonly", "local", "set", "compgen"],
 );
-const GREP_READERS: Record<string, true> = { grep: true, egrep: true, fgrep: true, ag: true, ack: true, rg: true };
-const JQ_READERS: Record<string, true> = { jq: true, yq: true, gojq: true, jaq: true };
-const SED_READERS: Record<string, true> = { sed: true };
-const AWK_READERS: Record<string, true> = { awk: true, gawk: true, mawk: true, nawk: true };
-const GREP_ARGUMENT_OPTIONS = [
-	...["-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--regexp", "--file", "--max-count", "--after-context"],
-	...["--before-context", "--context", "--include", "--exclude", "--exclude-dir", "--label"],
-];
-const RG_ARGUMENT_OPTIONS = [
-	...GREP_ARGUMENT_OPTIONS,
-	...["-g", "--glob", "--iglob", "-t", "--type", "-T", "--type-not", "-r", "--replace", "-M", "--max-columns", "-E"],
-	...["--encoding", "--pre", "--pre-glob", "--sort", "--sortr", "-j", "--threads", "--max-depth"],
-];
-const JQ_ONE_ARGUMENT = ["--indent", "-L", "-o", "--output-format", "-p", "--input-format", "-I", "-f", "--from-file"];
-const YQ_SUBCOMMANDS: Record<string, true> = { eval: true, e: true, "eval-all": true, ea: true };
+const ECHOES = names(["echo", "printf"]);
+const GIT_MESSAGE_COMMANDS = names(["commit", "tag", "notes", "stash", "merge"]);
+const GH_MESSAGE_OPTIONS = ["--title", "-t", "--body", "-b", "--notes", "-n", "--subject", "--message", "-m"];
+const GH_MESSAGE_PREFIXES = ["--title=", "--body=", "--notes=", "--subject=", "--message="];
 
 // A word names `name` when it is unquoted and its last path segment is `name`.
-const wordIs = (word: ShellWord, names: Record<string, true>) => !word.quoted && Object.hasOwn(names, basename(word.text));
+const wordIs = (word: ShellWord, list: Record<string, true>) => !word.quoted && Object.hasOwn(list, basename(word.text));
 const isOption = (word: ShellWord) => word.text.length > 1 && word.text.startsWith("-");
+const inside = (spans: Span[], offset: number) => spans.some((span) => offset >= span.start && offset < span.end);
+const joined = (words: ShellWord[]) => words.map((word) => word.text).join(" ");
 
 // The credentials file a word names: the word, the part after its last `=` and the part after its last `:`.
-function candidateName(word: ShellWord, cwd: string, vars: Map<string, string>): string | undefined {
-	const text = word.text;
+function candidateName(text: string, cwd: string, vars: Map<string, string>): string | undefined {
 	if (text === "" || /\s/.test(text)) return undefined;
 	for (const part of [text, text.slice(text.lastIndexOf("=") + 1), text.slice(text.lastIndexOf(":") + 1)]) {
 		const stripped = part.replace(/[.,:]+$/, "");
@@ -237,35 +265,103 @@ function candidateName(word: ShellWord, cwd: string, vars: Map<string, string>):
 	return undefined;
 }
 
-// Whether an option word is `short`/`long` itself, `long=…`, or `short` with its argument attached (`-eKEY`).
-const optionGiven = (text: string, short: string[], long: string[]) =>
-	long.some((option) => text === option || text.startsWith(`${option}=`)) || short.some((option) => text.startsWith(option));
+// Search and query options per reader. Short letters with no argument and with one; long names with none, one and
+// (jq) two. An option the table does not know stops the scan.
+type OptionTable = { short: string; shortArgument: string; long: string[]; longArgument: string[]; longTwo: string[] };
+const GREP_LONG_ARGUMENT = [
+	...["--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context", "--devices"],
+	...["--directories", "--include", "--exclude", "--exclude-dir", "--exclude-from", "--label", "--binary-files"],
+	"--group-separator",
+];
+const GREP_TABLE: OptionTable = {
+	short: "abcEFGhHiIlLnoPqrRsTUvVwxyzZ",
+	shortArgument: "efmABCdD",
+	long: [
+		...["--text", "--byte-offset", "--count", "--extended-regexp", "--fixed-strings", "--basic-regexp"],
+		...["--no-filename", "--with-filename", "--ignore-case", "--no-ignore-case", "--files-with-matches"],
+		...["--files-without-match", "--line-number", "--only-matching", "--perl-regexp", "--quiet", "--silent"],
+		...["--recursive", "--dereference-recursive", "--no-messages", "--initial-tab", "--binary", "--invert-match"],
+		...["--word-regexp", "--line-regexp", "--null-data", "--null", "--color", "--colour", "--line-buffered"],
+		"--no-group-separator",
+	],
+	longArgument: GREP_LONG_ARGUMENT,
+	longTwo: [],
+};
+const RG_TABLE: OptionTable = {
+	short: "abcFhHiIlLnNopPqsSuUvVwxz0.",
+	shortArgument: "efmABCdEgjMrtT",
+	long: [
+		...["--count", "--count-matches", "--files-with-matches", "--files-without-match", "--fixed-strings", "--hidden"],
+		...["--ignore-case", "--smart-case", "--case-sensitive", "--line-number", "--no-line-number", "--heading"],
+		...["--no-heading", "--no-ignore", "--invert-match", "--only-matching", "--word-regexp", "--line-regexp"],
+		...["--with-filename", "--no-filename", "--multiline", "--pcre2", "--quiet", "--json", "--vimgrep", "--follow"],
+		...["--text", "--null", "--unrestricted", "--search-zip", "--files", "--color"],
+	],
+	longArgument: [
+		...GREP_LONG_ARGUMENT,
+		...["--glob", "--iglob", "--type", "--type-not", "--type-add", "--replace", "--max-columns", "--encoding"],
+		...["--pre", "--pre-glob", "--sort", "--sortr", "--threads", "--max-depth", "--max-filesize", "--colors"],
+		...["--context-separator", "--field-match-separator", "--path-separator"],
+	],
+	longTwo: [],
+};
+const AG_TABLE: OptionTable = {
+	short: "isSQlLcnwv",
+	shortArgument: "",
+	long: [
+		...["--ignore-case", "--case-sensitive", "--smart-case", "--literal", "--files-with-matches"],
+		...["--files-without-matches", "--count", "--word-regexp", "--invert-match", "--nocolor", "--hidden"],
+		...["--nogroup", "--noheading"],
+	],
+	longArgument: [],
+	longTwo: [],
+};
+const JQ_TABLE: OptionTable = {
+	short: "rjcnesSCMaR",
+	shortArgument: "Lf",
+	long: [
+		...["--raw-output", "--join-output", "--compact-output", "--null-input", "--exit-status", "--slurp"],
+		...["--sort-keys", "--color-output", "--monochrome-output", "--ascii-output", "--raw-input", "--tab", "--seq"],
+		...["--stream", "--stream-errors", "--raw-output0", "--unbuffered"],
+	],
+	longArgument: ["--indent", "--from-file"],
+	longTwo: ["--arg", "--argjson", "--slurpfile", "--rawfile"],
+};
+const YQ_TABLE: OptionTable = {
+	short: "rnePCMNi",
+	shortArgument: "opIs",
+	long: [
+		...["--null-input", "--exit-status", "--prettyPrint", "--colors", "--no-colors", "--no-doc", "--inplace"],
+		"--unwrapScalar",
+	],
+	longArgument: ["--output-format", "--input-format", "--indent", "--split-exp", "--expression", "--from-file"],
+	longTwo: [],
+};
+const READER_TABLES: Record<string, OptionTable> = {
+	grep: GREP_TABLE,
+	egrep: GREP_TABLE,
+	fgrep: GREP_TABLE,
+	rg: RG_TABLE,
+	ag: AG_TABLE,
+	ack: AG_TABLE,
+	jq: JQ_TABLE,
+	gojq: JQ_TABLE,
+	jaq: JQ_TABLE,
+	yq: YQ_TABLE,
+};
+// Options that give the program themselves, so no operand is the pattern or program. yq's `--expression` counts too.
+const GREP_PROGRAM_OPTIONS = ["-e", "-f", "--regexp", "--file"];
+const JQ_PROGRAM_OPTIONS = ["-f", "--from-file", "--expression"];
 
-// Indices in `w` after reader `k` that hold no file to print: the grep pattern, the jq/sed/awk program, and the
-// argument of grep's `-e`/`--regexp`.
-function exemptPositions(w: ShellWord[], k: number): Set<number> {
+// Indices in `w` after the reader at `k` that hold no file to print: the pattern or program operand, and grep's
+// `-e`/`--regexp` arguments. An option the reader's table does not know ends the scan with no program exemption.
+function tableExempt(w: ShellWord[], k: number, table: OptionTable): Set<number> {
 	const exempt = new Set<number>();
 	const reader = basename(w[k].text);
-	let arity: (text: string) => number;
-	let programGiven: (text: string) => boolean;
+	const grep = Object.hasOwn(GREP_READERS, reader);
+	const programOptions = grep ? GREP_PROGRAM_OPTIONS : JQ_PROGRAM_OPTIONS;
 	let start = k + 1;
-	if (Object.hasOwn(GREP_READERS, reader)) {
-		const options = reader === "rg" ? RG_ARGUMENT_OPTIONS : GREP_ARGUMENT_OPTIONS;
-		arity = (text) => (options.includes(text) ? 1 : 0);
-		programGiven = (text) => optionGiven(text, ["-e", "-f"], ["--regexp", "--file"]);
-	} else if (Object.hasOwn(JQ_READERS, reader)) {
-		if (reader === "yq" && start < w.length && Object.hasOwn(YQ_SUBCOMMANDS, w[start].text)) start++;
-		arity = (text) =>
-			["--arg", "--argjson", "--slurpfile", "--rawfile"].includes(text) ? 2 : JQ_ONE_ARGUMENT.includes(text) ? 1 : 0;
-		programGiven = (text) => text === "-f" || text === "--from-file" || text.startsWith("--from-file=");
-	} else if (Object.hasOwn(SED_READERS, reader)) {
-		arity = (text) => (["-e", "-f", "-l", "--expression", "--file", "--line-length"].includes(text) ? 1 : 0);
-		programGiven = (text) => optionGiven(text, ["-e", "-f"], ["--expression", "--file"]);
-	} else if (Object.hasOwn(AWK_READERS, reader)) {
-		arity = (text) => (["-F", "-v", "-f", "-i", "-l", "--field-separator", "--assign", "--file"].includes(text) ? 1 : 0);
-		programGiven = (text) => optionGiven(text, ["-f"], ["--file"]);
-	} else return exempt;
-
+	if (reader === "yq" && start < w.length && Object.hasOwn(YQ_SUBCOMMANDS, w[start].text)) start++;
 	let program: number | undefined;
 	let given = false;
 	let operands = false;
@@ -279,8 +375,60 @@ function exemptPositions(w: ShellWord[], k: number): Set<number> {
 			operands = true;
 			continue;
 		}
+		if (text.startsWith("--")) {
+			const equals = text.indexOf("=");
+			const name = equals < 0 ? text : text.slice(0, equals);
+			if (table.long.includes(name)) continue;
+			const two = table.longTwo.includes(name);
+			if (!two && !table.longArgument.includes(name)) return exempt;
+			if (programOptions.includes(name)) given = true;
+			if (grep && name === "--regexp") exempt.add(equals < 0 ? i + 1 : i);
+			if (equals < 0) i += two ? 2 : 1;
+			continue;
+		}
+		for (let j = 1; j < text.length; j++) {
+			const letter = text[j];
+			if (table.short.includes(letter)) continue;
+			if (!table.shortArgument.includes(letter)) return exempt;
+			if (programOptions.includes(`-${letter}`)) given = true;
+			const attached = j + 1 < text.length;
+			if (grep && letter === "e") exempt.add(attached ? i : i + 1);
+			if (!attached) i++;
+			break;
+		}
+	}
+	if (!given && program !== undefined) exempt.add(program);
+	return exempt;
+}
+
+// Whether an option word is `short`/`long` itself, `long=…`, or `short` with its argument attached (`-eKEY`).
+const optionGiven = (text: string, short: string[], long: string[]) =>
+	long.some((option) => text === option || text.startsWith(`${option}=`)) || short.some((option) => text.startsWith(option));
+
+// sed and awk: the program operand unless an option gives it. Their programs are scanned for file names on their own.
+function programExempt(w: ShellWord[], k: number): Set<number> {
+	const exempt = new Set<number>();
+	const sed = Object.hasOwn(SED_READERS, basename(w[k].text));
+	const arity = sed
+		? (text: string) => (["-e", "-f", "-l", "--expression", "--file", "--line-length"].includes(text) ? 1 : 0)
+		: (text: string) => (["-F", "-v", "-f", "-i", "-l", "--field-separator", "--assign", "--file"].includes(text) ? 1 : 0);
+	const programGiven = sed
+		? (text: string) => optionGiven(text, ["-e", "-f"], ["--expression", "--file"])
+		: (text: string) => optionGiven(text, ["-f"], ["--file"]);
+	let program: number | undefined;
+	let given = false;
+	let operands = false;
+	for (let i = k + 1; i < w.length; i++) {
+		const text = w[i].text;
+		if (operands || !isOption(w[i])) {
+			program ??= i;
+			continue;
+		}
+		if (text === "--") {
+			operands = true;
+			continue;
+		}
 		if (programGiven(text)) given = true;
-		if (Object.hasOwn(GREP_READERS, reader) && (text === "-e" || text === "--regexp")) exempt.add(i + 1);
 		i += arity(text);
 	}
 	if (!given && program !== undefined) exempt.add(program);
@@ -294,44 +442,96 @@ function sshRemote(w: ShellWord[], s: number): ShellWord[] | undefined {
 	return i < w.length ? w.slice(i + 1) : undefined;
 }
 
-// The script after a shell runner's `-c` cluster, or undefined when the runner reads its script from stdin.
-function shellScript(w: ShellWord[], r: number): ShellWord | undefined {
+// A shell runner's options and operands: a `c` in an option cluster makes the first operand the script and the rest
+// its positional arguments; `o`/`O` in a cluster and `--rcfile`/`--init-file` take one word each.
+function shellArguments(w: ShellWord[], r: number): { script?: ShellWord; operands: ShellWord[]; stdin: boolean } {
 	let i = r + 1;
 	let script = false;
-	for (; i < w.length && isOption(w[i]); i++) if (SHELL_SCRIPT_OPTION.test(w[i].text)) script = true;
-	return script ? w[i] : undefined;
+	let stdin = false;
+	while (i < w.length) {
+		const text = w[i].text;
+		if (text === "--") {
+			i++;
+			break;
+		}
+		if (text === "--rcfile" || text === "--init-file") i += 2;
+		else if (text.startsWith("--")) i++;
+		else if (text.length > 1 && (text[0] === "-" || text[0] === "+")) {
+			const cluster = text.slice(1);
+			if (cluster.includes("c")) script = true;
+			if (text[0] === "-" && cluster.includes("s")) stdin = true;
+			i += 1 + [...cluster].filter((letter) => letter === "o" || letter === "O").length;
+		} else break;
+	}
+	if (script) return { script: w[i], operands: w.slice(i + 1), stdin: false };
+	return { operands: [], stdin: stdin || i >= w.length || w[i].text === "-" };
 }
 
 const languageOf = (word: ShellWord): "py" | "js" => (Object.hasOwn(JS_INTERPRETERS, basename(word.text)) ? "js" : "py");
 const isInterpreter = (word: ShellWord) => !word.quoted && INTERPRETER.test(basename(word.text));
 
-// What a heredoc on `pipeline[i]` feeds: a shell, an interpreter's code, or plain data.
-type HeredocKind = { kind: "shell" } | { kind: "code"; language: "py" | "js" } | { kind: "data" };
+// The index of the interpreter at `r`'s code option, or -1: a python cluster ending in `c`, a perl/ruby cluster
+// ending in `e`/`E`, node/bun/deno `-e -p --eval --print -pe`, php `-r`.
+function codeOption(w: ShellWord[], r: number): number {
+	const name = basename(w[r].text);
+	let isCode: (text: string) => boolean;
+	if (name.startsWith("python")) isCode = (text) => /^-[A-Za-z]*c$/.test(text);
+	else if (name === "perl" || name === "ruby") isCode = (text) => /^-[A-Za-z]*[eE]$/.test(text);
+	else if (Object.hasOwn(JS_INTERPRETERS, name)) isCode = (text) => JS_CODE_OPTIONS.includes(text);
+	else isCode = (text) => text === "-r";
+	return w.findIndex((word, j) => j > r && isCode(word.text));
+}
 
-function heredocKind(pipeline: ShellPipeline, i: number): HeredocKind {
+// What `w` (from its command start) runs on its stdin: a shell, an interpreter's code, or nothing that runs it. The
+// first shell, ssh, interpreter, xargs, sudo or su word decides.
+function stdinRunner(w: ShellWord[], depth: number): Runner | undefined {
+	const r = w.findIndex((word) => wordIs(word, SHELLS) || wordIs(word, STDIN_RUNNERS) || isInterpreter(word));
+	if (r < 0) return undefined;
+	const name = basename(w[r].text);
+	if (Object.hasOwn(SHELLS, name)) return shellArguments(w, r).stdin ? { kind: "shell" } : undefined;
+	if (name === "xargs") return { kind: "shell" };
+	if (name === "sudo") {
+		let i = r + 1;
+		let login = false;
+		for (; i < w.length && isOption(w[i]); i++) {
+			const text = w[i].text;
+			if (text === "--shell" || text === "--login" || /^-[A-Za-z]*[si]/.test(text)) login = true;
+			if (SUDO_ARGUMENT_OPTIONS.includes(text)) i++;
+		}
+		if (i >= w.length) return login ? { kind: "shell" } : undefined;
+		return stdinRunner(w.slice(i), depth);
+	}
+	if (name === "su") {
+		const command = w
+			.slice(r + 1)
+			.some((word) => word.text === "-c" || word.text === "--command" || word.text.startsWith("--command="));
+		return command ? undefined : { kind: "shell" };
+	}
+	if (name === "ssh") {
+		const remote = sshRemote(w, r) ?? [];
+		if (remote.length === 0) return { kind: "shell" };
+		if (depth + 1 > MAX_DEPTH) return undefined;
+		const pipelines = parseShell(joined(remote));
+		const runs = pipelines?.some((pipeline) =>
+			pipeline.some((command) => stdinRunner(command.words.slice(commandStart(command)), depth + 1) !== undefined),
+		);
+		return runs ? { kind: "shell" } : undefined;
+	}
+	if (codeOption(w, r) >= 0) return undefined;
+	const operand = w.slice(r + 1).find((word) => word.text === "-" || !word.text.startsWith("-"));
+	return operand === undefined || operand.text === "-" ? { kind: "code", language: languageOf(w[r]) } : undefined;
+}
+
+// What a heredoc on `pipeline[i]` feeds: the first command from `i` on that runs its stdin decides, else plain data.
+function heredocKind(pipeline: ShellPipeline, i: number, depth: number): Runner | { kind: "data" } {
 	for (const command of pipeline.slice(i)) {
-		const w = command.words.slice(commandStart(command));
-		const runner = w.findIndex((word) => wordIs(word, SHELLS));
-		if (runner >= 0 && !w.slice(runner + 1).some((word) => isOption(word) && SHELL_SCRIPT_OPTION.test(word.text))) {
-			return { kind: "shell" };
-		}
-		const ssh = w.findIndex((word) => wordIs(word, { ssh: true }));
-		if (ssh >= 0) {
-			const remote = sshRemote(w, ssh) ?? [];
-			const words = parseShell(remote.map((word) => word.text).join(" "))?.[0]?.[0]?.words ?? [];
-			if (remote.length === 0 || (words.length > 0 && wordIs(words[0], SHELLS) && words.slice(1).every(isOption))) {
-				return { kind: "shell" };
-			}
-		}
-		const interpreter = w.findIndex(isInterpreter);
-		if (interpreter >= 0 && w.slice(interpreter + 1).every((word) => word.text.startsWith("-"))) {
-			return { kind: "code", language: languageOf(w[interpreter]) };
-		}
+		const runner = stdinRunner(command.words.slice(commandStart(command)), depth);
+		if (runner) return runner;
 	}
 	return { kind: "data" };
 }
 
-// Rule 3: a `.`/`source` whose stdout is discarded, with stderr sent after it or discarded too.
+// A `.`/`source` whose stdout is discarded, with stderr sent after it or discarded too.
 function quietStdout(command: ShellCommand): boolean {
 	const { redirects } = command;
 	if (redirects.some((r) => (r.op === "&>" || r.op === "&>>") && r.target.text === "/dev/null")) return true;
@@ -348,25 +548,32 @@ function quietStdout(command: ShellCommand): boolean {
 		);
 }
 
-// Item 5: the CLIs that show a stored credential. Wrappers are stripped first; `env` with nothing to run is `env`.
+// The wrappers a command word may sit behind, and the CLIs that show a stored credential.
 const SUDO_ARGUMENT_OPTIONS = ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"];
 const TIMEOUT_ARGUMENT_OPTIONS = ["-s", "-k", "--signal", "--kill-after"];
 const ENV_ARGUMENT_OPTIONS = ["-u", "--unset", "-C", "--chdir"];
 const ENV_OPTIONS = ["-i", "-0", "--null", "--ignore-environment", "-"];
 const PRINTENV_OPTIONS = ["-0", "--null"];
-const GREP_COUNTERS: Record<string, true> = { grep: true, egrep: true, fgrep: true, rg: true };
+const GREP_COUNTERS = names(["grep", "egrep", "fgrep", "rg"]);
 const QUIET_LONG = ["--quiet", "--silent", "--count", "--count-matches", "--files-with-matches", "--files-without-match"];
 const HOME_VALUES = ["~", "~/", "$HOME", "${HOME}"];
 
-// The CLI shape `w` runs, with the `HOME` an `env` wrapper gives it.
-function cliShape(w: ShellWord[]): { name: string; home: string | undefined } | undefined {
+// The index in `w` of the word the command runs once `sudo`, `command`, `builtin`, `exec`, `nohup`, `time`, `nice`,
+// `timeout` and `env` are stripped, with the `HOME` an `env` wrapper gives it and whether an `env` wrapper ran out of
+// words (bare `env`). `command -v`/`-V` is a lookup, not a wrapper.
+function commandWord(w: ShellWord[]): { index: number; home: string | undefined; bareEnv: boolean } {
 	let i = 0;
 	let home: string | undefined;
+	let bareEnv = false;
 	const at = (name: string) => i < w.length && wordIs(w[i], { [name]: true });
 	while (i < w.length) {
 		if (at("sudo")) {
 			for (i++; i < w.length && isOption(w[i]); i++) if (SUDO_ARGUMENT_OPTIONS.includes(w[i].text)) i++;
-		} else if (at("command") || at("exec") || at("nohup") || at("time")) i++;
+		} else if (at("command")) {
+			if (i + 1 < w.length && (w[i + 1].text === "-v" || w[i + 1].text === "-V")) break;
+			i++;
+			if (i < w.length && w[i].text === "-p") i++;
+		} else if (at("builtin") || at("exec") || at("nohup") || at("time")) i++;
 		else if (at("nice")) {
 			i++;
 			if (i < w.length && w[i].text === "-n") i += 2;
@@ -381,10 +588,17 @@ function cliShape(w: ShellWord[]): { name: string; home: string | undefined } | 
 				} else if (ENV_ARGUMENT_OPTIONS.includes(w[i].text)) i++;
 				else if (!ENV_OPTIONS.includes(w[i].text) && !/^--(?:unset|chdir)=/.test(w[i].text)) break;
 			}
-			if (i >= w.length) return { name: "env", home };
+			if (i >= w.length) bareEnv = true;
 		} else break;
 	}
-	const rest = w.slice(i);
+	return { index: Math.min(i, w.length), home, bareEnv };
+}
+
+// The CLI shape `w` runs, with the `HOME` an `env` wrapper gives it.
+function cliShape(w: ShellWord[]): { name: string; home: string | undefined } | undefined {
+	const { index, home, bareEnv } = commandWord(w);
+	if (bareEnv) return { name: "env", home };
+	const rest = w.slice(index);
 	const plain = (j: number, text: string) => j < rest.length && !rest[j].quoted && rest[j].text === text;
 	if (rest.length === 0 || rest[0].quoted) return undefined;
 	const first = basename(rest[0].text);
@@ -442,12 +656,126 @@ function substitutionsPrint(raw: string, scan: Scan): Hit | undefined {
 
 const fileHit = (name: string | undefined): Hit | undefined => (name === undefined ? undefined : { kind: "file", name });
 
-function commandPrints(pipeline: ShellPipeline, i: number, scan: Scan): Hit | undefined {
+// Whether printed unit text may reach a command that runs it: something other than a prose filter reads a pipe, or a
+// process substitution `>(…)` takes output.
+function unitGated(pipelines: ShellPipeline[]): boolean {
+	for (const pipeline of pipelines) {
+		for (const command of pipeline) {
+			if ([...command.words, ...command.redirects.map((r) => r.target)].some((word) => word.raw.includes(">("))) {
+				return true;
+			}
+			if (!command.piped) continue;
+			const w = command.words.slice(commandStart(command));
+			const e = commandWord(w).index;
+			if (e >= w.length || !wordIs(w[e], PROSE_FILTERS)) return true;
+		}
+	}
+	return false;
+}
+
+// Whether a literal reads as a command rather than prose: text the lexer cannot read, a substitution, an input
+// redirect, or a statement that starts with a reader, shell, interpreter or command-running word.
+function literalRunsCommand(text: string): boolean {
+	const pipelines = parseShell(text);
+	if (pipelines === undefined || substitutionScripts(text).length > 0) return true;
+	return pipelines.some((pipeline) =>
+		pipeline.some((command) => {
+			if (command.redirects.some((r) => r.op === "<" || r.op === "<>")) return true;
+			const first = command.words[commandStart(command)];
+			if (first === undefined) return false;
+			const name = basename(first.text);
+			return (
+				Object.hasOwn(READERS, name) ||
+				Object.hasOwn(SHELLS, name) ||
+				INTERPRETER.test(name) ||
+				Object.hasOwn(COMMAND_WORDS, name)
+			);
+		}),
+	);
+}
+
+// Whether every other command in the source's innermost group only sets shell options or runs a command that shows
+// no variable: no `$` or backtick, and no echo, printf, env or declaration builtin in front.
+function loaderContext(source: ShellCommand, unit: Unit): boolean {
+	const group = source.groups.at(-1) ?? 0;
+	return unit.pipelines.every((pipeline) =>
+		pipeline.every((command) => {
+			if (command === source || (command.groups.at(-1) ?? 0) !== group) return true;
+			const w = command.words.slice(commandStart(command));
+			if (w.length > 0 && wordIs(w[0], { set: true })) {
+				return w.slice(1).every((word, j) => /^[-+]/.test(word.text) || (j > 0 && /^[-+]o$/.test(w[j].text)));
+			}
+			const raws = [
+				...command.words.map((word) => word.raw),
+				...command.redirects.map((r) => r.target.raw),
+				...command.heredocs.filter((heredoc) => !heredoc.quoted).map((heredoc) => heredoc.body),
+			];
+			if (raws.some((raw) => /[$`]/.test(raw))) return false;
+			return !w.slice(0, commandWord(w).index + 1).some((word) => wordIs(word, LOADER_BREAKERS));
+		}),
+	);
+}
+
+// Whether `cat` on the last command of its pipeline writes its stdin (a heredoc) to a file.
+function catWritesFile(pipeline: ShellPipeline, i: number): boolean {
+	const command = pipeline[i];
+	const w = command.words.slice(commandStart(command));
+	if (i !== pipeline.length - 1 || w.length !== 1 || !wordIs(w[0], { cat: true })) return false;
+	return command.redirects.some(
+		(r) =>
+			(((r.op === ">" || r.op === ">>" || r.op === ">|") && (r.fd === "" || r.fd === "1")) ||
+				r.op === "&>" ||
+				r.op === "&>>") &&
+			!/\$\(|`|<\(|>\(/.test(r.target.raw),
+	);
+}
+
+// The message and prompt words of a prose command at `e`: every echo/printf argument, a git commit/tag/notes/stash/
+// merge message, a gh title/body/notes/subject/message, a claude prompt.
+function proseWords(w: ShellWord[], e: number): ShellWord[] {
+	const name = basename(w[e].text);
+	const after = w.slice(e + 1);
+	const prose: ShellWord[] = [];
+	if (Object.hasOwn(ECHOES, name)) return after;
+	if (name === "git") {
+		let j = 0;
+		while (j < after.length && after[j].text.startsWith("-")) j += after[j].text === "-C" || after[j].text === "-c" ? 2 : 1;
+		if (j >= after.length || !Object.hasOwn(GIT_MESSAGE_COMMANDS, after[j].text)) return prose;
+		for (let k = j + 1; k < after.length; k++) {
+			const text = after[k].text;
+			if (text.startsWith("--message=")) prose.push(after[k]);
+			else if ((text === "--message" || /^-[A-Za-z]*m$/.test(text)) && k + 1 < after.length) prose.push(after[k + 1]);
+		}
+	} else if (name === "gh") {
+		for (let k = 0; k < after.length; k++) {
+			const text = after[k].text;
+			if (GH_MESSAGE_PREFIXES.some((prefix) => text.startsWith(prefix))) prose.push(after[k]);
+			else if (GH_MESSAGE_OPTIONS.includes(text) && k + 1 < after.length) prose.push(after[k + 1]);
+		}
+	} else if (name === "claude") {
+		const print = after.findIndex((word) => word.text === "-p" || word.text === "--print");
+		const prompt =
+			print >= 0 && print + 1 < after.length && !isOption(after[print + 1])
+				? after[print + 1]
+				: after.find((word) => !isOption(word));
+		if (prompt) prose.push(prompt);
+	}
+	return prose;
+}
+
+function commandPrints(pipeline: ShellPipeline, i: number, scan: Scan, unit: Unit): Hit | undefined {
 	const command = pipeline[i];
 	const isolated = scan.isolated || command.groups.length > 0;
 	const nested = (text: string, nestedIsolated: boolean) =>
 		shellPrints(text, { ...scan, isolated: nestedIsolated, depth: scan.depth + 1 });
+	const code = (text: string, language: "py" | "js") => codePrints(text, language, { ...scan, depth: scan.depth + 1 });
+	const runs = (runner: Runner, text: string) =>
+		runner.kind === "shell" ? nested(text, true) : code(text, runner.language);
+	const candidate = (word: ShellWord) => fileHit(candidateName(word.text, scan.cwd, scan.vars));
+	const clear = (span: Span) => unit.cleared.push({ start: span.start, end: span.end });
 	const w = command.words.slice(commandStart(command));
+	const e = commandWord(w).index;
+	const effective = (list: Record<string, true>) => e < w.length && wordIs(w[e], list);
 
 	for (const raw of [...command.words.map((word) => word.raw), ...command.redirects.map((r) => r.target.raw)]) {
 		const hit = substitutionsPrint(raw, scan);
@@ -457,78 +785,137 @@ function commandPrints(pipeline: ShellPipeline, i: number, scan: Scan): Hit | un
 	if (shape && !cliExempt(pipeline, i, shape, scan)) return { kind: "cli", name: shape.name };
 	for (const redirect of command.redirects) {
 		if (redirect.op !== "<" && redirect.op !== "<>") continue;
-		const hit = fileHit(candidateName(redirect.target, scan.cwd, scan.vars));
+		const hit = candidate(redirect.target);
 		if (hit) return hit;
 	}
-	if (w.length > 1 && !w[0].quoted && (w[0].text === "." || w[0].text === "source")) {
-		const name = candidateName(w[1], scan.cwd, scan.vars);
-		if (name !== undefined) return isolated && quietStdout(command) ? undefined : { kind: "file", name };
+
+	// The loader idiom: a quiet source in its own shell, next to commands that show no variable.
+	if (e + 1 < w.length && effective({ ".": true, source: true })) {
+		const hit = candidate(w[e + 1]);
+		if (hit) {
+			if (!(isolated && quietStdout(command) && loaderContext(command, unit))) return hit;
+			clear(w[e + 1]);
+		}
 	}
+
 	const runner = w.findIndex((word) => wordIs(word, SHELLS));
 	if (runner >= 0) {
-		const script = shellScript(w, runner);
-		const hit = script && nested(script.text, true);
-		if (hit) return hit;
+		const { script, operands } = shellArguments(w, runner);
+		if (script) {
+			const hit = nested(script.text, true) ?? operands.map(candidate).find((found) => found !== undefined);
+			if (hit) return hit;
+			if (runner === e && !unit.gated) clear(script);
+		}
 	}
-	const ssh = w.findIndex((word) => wordIs(word, { ssh: true }));
+
+	const ssh = w.findIndex((word) => wordIs(word, SSH));
 	if (ssh >= 0) {
-		const remote = (sshRemote(w, ssh) ?? []).map((word) => word.text).join(" ");
-		const hit = remote !== "" ? nested(remote, true) : undefined;
-		if (hit) return hit;
+		const remote = sshRemote(w, ssh) ?? [];
+		if (remote.length > 0) {
+			const hit = nested(joined(remote), true);
+			if (hit) return hit;
+			if (ssh === e && !unit.gated) for (const word of remote) clear(word);
+		}
 	}
-	if (w.length > 0 && wordIs(w[0], { eval: true })) {
-		const hit = nested(
-			w
-				.slice(1)
-				.map((word) => word.text)
-				.join(" "),
-			false,
-		);
+
+	if (effective({ eval: true })) {
+		const args = w.slice(e + 1);
+		const hit = nested(joined(args), false);
 		if (hit) return hit;
+		if (!unit.gated) for (const word of args) clear(word);
 	}
+
 	const interpreter = w.findIndex(isInterpreter);
 	if (interpreter >= 0) {
-		const option = w.findIndex((word, j) => j > interpreter && Object.hasOwn(CODE_OPTIONS, word.text));
-		const code = option >= 0 ? w[option + 1] : undefined;
-		const hit = code && codePrints(code.text, languageOf(w[interpreter]), { ...scan, depth: scan.depth + 1 });
-		if (hit) return hit;
+		const option = codeOption(w, interpreter);
+		if (option >= 0 && option + 1 < w.length) {
+			const hit =
+				code(w[option + 1].text, languageOf(w[interpreter])) ??
+				w
+					.slice(option + 2)
+					.map(candidate)
+					.find((found) => found !== undefined);
+			if (hit) return hit;
+			if (interpreter === e && !unit.gated) clear(w[option + 1]);
+		}
 	}
-	for (const heredoc of command.heredocs) {
-		const kind = heredocKind(pipeline, i);
-		let hit: Hit | undefined;
-		if (kind.kind === "shell") hit = nested(heredoc.body, true);
-		else if (kind.kind === "code") hit = codePrints(heredoc.body, kind.language, { ...scan, depth: scan.depth + 1 });
-		else if (!heredoc.quoted) hit = substitutionsPrint(heredoc.body, scan);
-		if (hit) return hit;
-	}
-	return readerPrints(w, scan);
-}
 
-// Rule 9: a credentials word printed by the nearest reader before it, outside that reader's pattern/program; sed and
-// awk programs are also scanned for file names they read themselves (`getline < ".env"`, `r .env`).
-function readerPrints(w: ShellWord[], scan: Scan): Hit | undefined {
-	const { cwd } = scan;
-	let reader = -1;
-	let exempt = new Set<number>();
-	for (let j = 0; j < w.length; j++) {
-		if (wordIs(w[j], READERS)) {
-			reader = j;
-			exempt = exemptPositions(w, j);
-			if (Object.hasOwn(SED_READERS, basename(w[j].text)) || Object.hasOwn(AWK_READERS, basename(w[j].text))) {
-				for (const later of w.slice(j + 1)) {
-					for (const match of later.text.matchAll(PATH_WORD)) {
-						const word = match[0].replace(/[.,:]+$/, "");
-						if (word === "") continue;
-						const absolute = resolve(cwd, expandWord(word));
-						if (isCredentialsFile(absolute)) return { kind: "file", name: basename(absolute) };
-					}
-				}
-			}
+	const stdin = stdinRunner(w, scan.depth);
+	for (const redirect of command.redirects) {
+		if (redirect.op !== "<<<" || stdin === undefined) continue;
+		const hit = runs(stdin, redirect.target.text);
+		if (hit) return hit;
+		if (!unit.gated) clear(redirect.target);
+	}
+
+	const next = pipeline[i + 1];
+	const fed = next && effective(ECHOES) ? stdinRunner(next.words.slice(commandStart(next)), scan.depth) : undefined;
+	if (fed) {
+		let args = w.slice(e + 1);
+		if (basename(w[e].text) === "echo") {
+			const flags = args.findIndex((word) => !/^-[neE]+$/.test(word.text));
+			args = flags < 0 ? [] : args.slice(flags);
+		}
+		const hit = runs(fed, joined(args));
+		if (hit) return hit;
+	}
+
+	for (const heredoc of command.heredocs) {
+		const kind = heredocKind(pipeline, i, scan.depth);
+		if (kind.kind === "data") {
+			const hit = heredoc.quoted ? undefined : substitutionsPrint(heredoc.body, scan);
+			if (hit) return hit;
+			if (catWritesFile(pipeline, i)) clear(heredoc);
 			continue;
 		}
-		if (reader < 0 || exempt.has(j)) continue;
-		const hit = fileHit(candidateName(w[j], cwd, scan.vars));
+		const hit = runs(kind, heredoc.body);
 		if (hit) return hit;
+		if (!unit.gated) clear(heredoc);
+	}
+
+	const hit = readerPrints(w, e, scan, clear);
+	if (hit) return hit;
+
+	if (!unit.gated && e < w.length) {
+		for (const word of proseWords(w, e)) {
+			const literal = word.text.startsWith("--") ? word.text.slice(word.text.indexOf("=") + 1) : word.text;
+			if (word.quoted && /\s/.test(word.text) && !literalRunsCommand(literal)) clear(word);
+		}
+	}
+	return undefined;
+}
+
+// A credentials word after the first reader in `w`, outside that reader's pattern/program; sed and awk programs are
+// also scanned for file names they read themselves (`getline < ".env"`, `r .env`). When the reader is the command
+// word, its search patterns and its jq/yq program (unless it loads a file) are cleared.
+function readerPrints(w: ShellWord[], e: number, scan: Scan, clear: (span: Span) => void): Hit | undefined {
+	const { cwd } = scan;
+	const k = w.findIndex((word) => wordIs(word, READERS));
+	if (k < 0) return undefined;
+	const reader = basename(w[k].text);
+	const table = READER_TABLES[reader];
+	let exempt = new Set<number>();
+	if (table) exempt = tableExempt(w, k, table);
+	else if (Object.hasOwn(SED_READERS, reader) || Object.hasOwn(AWK_READERS, reader)) {
+		exempt = programExempt(w, k);
+		for (const later of w.slice(k + 1)) {
+			for (const match of later.text.matchAll(PATH_WORD)) {
+				const word = match[0].replace(/[.,:]+$/, "");
+				if (word === "") continue;
+				const absolute = resolve(cwd, expandWord(word));
+				if (isCredentialsFile(absolute)) return { kind: "file", name: basename(absolute) };
+			}
+		}
+	}
+	for (let j = k + 1; j < w.length; j++) {
+		if (exempt.has(j)) continue;
+		const hit = fileHit(candidateName(w[j].text, cwd, scan.vars));
+		if (hit) return hit;
+	}
+	if (k !== e) return undefined;
+	for (const j of exempt) {
+		const pattern = Object.hasOwn(GREP_READERS, reader);
+		if (pattern || (Object.hasOwn(JQ_READERS, reader) && !PROGRAM_LOADS.test(w[j].text))) clear(w[j]);
 	}
 	return undefined;
 }
@@ -536,14 +923,21 @@ function readerPrints(w: ShellWord[], scan: Scan): Hit | undefined {
 function shellPrints(text: string, scan: Scan): Hit | undefined {
 	const pipelines = scan.depth > MAX_DEPTH ? undefined : parseShell(text);
 	if (pipelines === undefined) return fileHit(legacyPrintedFile(text, scan.cwd, true));
+	const unit: Unit = { pipelines, gated: unitGated(pipelines), cleared: [] };
+	const covered: Span[] = [];
 	for (const pipeline of pipelines) {
 		for (let i = 0; i < pipeline.length; i++) {
-			const hit = commandPrints(pipeline, i, scan);
+			const command = pipeline[i];
+			covered.push(...command.words, ...command.redirects.map((r) => r.target), ...command.heredocs);
+			const hit = commandPrints(pipeline, i, scan, unit);
 			if (hit) return hit;
-			recordAssignments(pipeline[i], scan.vars);
+			recordAssignments(command, scan.vars);
 		}
 	}
-	return undefined;
+	// A name outside every word, redirect target and heredoc body sits in a comment: bash never runs it.
+	return fileHit(
+		legacyPrintedFile(text, scan.cwd, true, (offset) => !inside(covered, offset) || inside(unit.cleared, offset)),
+	);
 }
 
 // Rule 3, eval: code is judged by its string literals. `start`/`end` cover the whole literal, quotes included.
@@ -651,7 +1045,7 @@ function codePrints(code: string, language: "py" | "js", scan: Scan): Hit | unde
 			if (hit) return hit;
 		}
 		if (!/\s/.test(literal.text)) {
-			const name = candidateName({ text: literal.text, raw: literal.text, quoted: true }, scan.cwd, scan.vars);
+			const name = candidateName(literal.text, scan.cwd, scan.vars);
 			if (name === undefined) continue;
 			const lineStart = code.lastIndexOf("\n", literal.start - 1) + 1;
 			const lineEnd = code.indexOf("\n", literal.end);
