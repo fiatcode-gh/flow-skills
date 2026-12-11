@@ -5,8 +5,8 @@
  * is a `bash` or `eval` call whose text would print one; loading the file into a program stays allowed. The guard
  * refuses and never asks, in every session, headless subagents included. Stateless: it reads only the tool input.
  * It is a backstop for the common shapes, not a sandbox (misses: docs/OMP-COMPATIBILITY.md).
- * `bash` text is read as shell words (omp/lib/shell-words.ts); text the lexer cannot read falls back to the old
- * text scan.
+ * `bash` text is read as shell words (omp/lib/shell-words.ts) and `eval` code by its string literals; text either
+ * reader cannot read falls back to the old text scan.
  */
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -163,8 +163,8 @@ function hitPrints(text: string, start: number, end: number, shell: boolean): bo
 	return READ_CALL.test(text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd));
 }
 
-// The old regex scan over raw text: the fallback for text the shell lexer cannot read, and the eval scan until eval
-// code is read by its own tokenizer.
+// The old regex scan over raw text: the fallback for shell text the lexer cannot read and code the literal tokenizer
+// cannot read.
 function legacyPrintedFile(text: string, cwd: string, shell: boolean): string | undefined {
 	for (const match of text.matchAll(PATH_WORD)) {
 		const word = match[0].replace(/[.,:]+$/, "");
@@ -454,9 +454,127 @@ function shellPrints(text: string, scan: Scan): Hit | undefined {
 	return undefined;
 }
 
-// Interpreter code (`python -c`, a heredoc fed to `node`); read by the legacy scan until eval gets its own tokenizer.
+// Rule 3, eval: code is judged by its string literals. `start`/`end` cover the whole literal, quotes included.
+type Literal = { text: string; start: number; end: number; shellExec: boolean };
+
+const SHELL_EXEC_CALL =
+	/(?:^|[^\w$])(?:sh|system|popen|getoutput|getstatusoutput|check_output|check_call|call|run|Popen|exec|execSync|spawnSync|execFileSync|spawn)\($/;
+const SHELL_TAG = /(?:\$|(?:^|[^\w$])sh)$/;
+const PY_PREFIX = /^[rRbBuUfF]$/;
+const IDENTIFIER_CHAR = /[\w$]/;
+// The five escapes a non-raw `'`/`"` literal resolves; any other escape keeps both characters.
+const ESCAPES: Record<string, string> = { n: "\n", t: "\t", "\\": "\\", "'": "'", '"': '"' };
+
+// The prefix length (`r`, `rb`, `f`, …) directly before a Python quote at `quote`.
+function pyPrefix(code: string, quote: number): number {
+	for (const length of [2, 1]) {
+		const start = quote - length;
+		if (start < 0) continue;
+		if (![...code.slice(start, quote)].every((c) => PY_PREFIX.test(c))) continue;
+		if (start > 0 && IDENTIFIER_CHAR.test(code[start - 1])) continue;
+		return length;
+	}
+	return 0;
+}
+
+// End (exclusive) of a `${…}` expression starting at `open` (the `$`), or -1 when it never closes.
+function templateExpressionEnd(code: string, open: number): number {
+	let braces = 0;
+	for (let i = open + 1; i < code.length; i++) {
+		if (code[i] === "{") braces++;
+		else if (code[i] === "}" && --braces === 0) return i + 1;
+	}
+	return -1;
+}
+
+// The string literals of `code`, in order, skipping comments; undefined when a literal or comment never closes.
+function codeLiterals(code: string, language: "py" | "js"): Literal[] | undefined {
+	const literals: Literal[] = [];
+	let i = 0;
+	while (i < code.length) {
+		const c = code[i];
+		if ((language === "py" && c === "#") || (language === "js" && c === "/" && code[i + 1] === "/")) {
+			const newline = code.indexOf("\n", i);
+			i = newline === -1 ? code.length : newline;
+			continue;
+		}
+		if (language === "js" && c === "/" && code[i + 1] === "*") {
+			const close = code.indexOf("*/", i + 2);
+			if (close === -1) return undefined;
+			i = close + 2;
+			continue;
+		}
+		const template = language === "js" && c === "`";
+		if (c !== "'" && c !== '"' && !template) {
+			i++;
+			continue;
+		}
+		const start = i - (language === "py" ? pyPrefix(code, i) : 0);
+		const raw = /[rR]/.test(code.slice(start, i));
+		const delimiter = language === "py" && code.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
+		const multiline = template || delimiter.length === 3;
+		let j = i + delimiter.length;
+		let close = -1;
+		while (j < code.length) {
+			if (code[j] === "\\") j += 2;
+			else if (code.startsWith(delimiter, j)) {
+				close = j;
+				break;
+			} else if (code[j] === "\n" && !multiline) break;
+			else if (template && code[j] === "$" && code[j + 1] === "{") {
+				j = templateExpressionEnd(code, j);
+				if (j === -1) return undefined;
+			} else j++;
+		}
+		if (close === -1) return undefined;
+		const body = code.slice(i + delimiter.length, close);
+		const head = code.slice(0, start);
+		literals.push({
+			text:
+				template || raw
+					? body
+					: body.replace(/\\([\s\S])/g, (escape, e: string) => (Object.hasOwn(ESCAPES, e) ? ESCAPES[e] : escape)),
+			start,
+			end: close + delimiter.length,
+			shellExec: SHELL_EXEC_CALL.test(head.replace(/[ \t]+$/, "")) || (template && SHELL_TAG.test(head)),
+		});
+		i = close + delimiter.length;
+	}
+	return literals;
+}
+
+// A literal whose first non-blank line starts with one of these is read as a shell command.
+const COMMAND_START =
+	/^(?:\S*\/)?(?:cat|tac|nl|head|tail|less|more|bat|batcat|grep|egrep|fgrep|rg|ag|ack|sed|awk|gawk|cut|sort|uniq|jq|yq|xxd|od|hexdump|strings|base64|base32|diff|paste|column|fold|tee|dd|bash|sh|zsh|dash|ksh|fish|ssh|eval|\.|source|python[0-9.]*|node|bun|deno|perl|ruby|php|sudo|env|printenv|timeout|xargs|nohup|nice|command|exec|docker|kubectl|git|cd|claude|gh|set|export)(?=\s|$)/;
+
+// Interpreter or eval code: each string literal is judged as a shell command, a path read by the code around it, or
+// prose. Code outside literals is never a candidate. Code the tokenizer cannot read falls back to the legacy scan.
 function codePrints(code: string, language: "py" | "js", scan: Scan): Hit | undefined {
-	return fileHit(legacyPrintedFile(code, scan.cwd, false));
+	const literals = scan.depth > MAX_DEPTH ? undefined : codeLiterals(code, language);
+	if (literals === undefined) return fileHit(legacyPrintedFile(code, scan.cwd, false));
+	const nested = (text: string) => shellPrints(text, { ...scan, isolated: false, depth: scan.depth + 1 });
+	for (const literal of literals) {
+		if (literal.shellExec) {
+			const hit = nested(literal.text);
+			if (hit) return hit;
+		}
+		if (!/\s/.test(literal.text)) {
+			const name = candidateName({ text: literal.text, raw: literal.text, quoted: true }, scan.cwd);
+			if (name === undefined) continue;
+			const lineStart = code.lastIndexOf("\n", literal.start - 1) + 1;
+			const lineEnd = code.indexOf("\n", literal.end);
+			if (
+				READER_WORD.test(code.slice(lineStart, literal.start)) ||
+				READ_CALL.test(code.slice(lineStart, lineEnd === -1 ? code.length : lineEnd))
+			) {
+				return { kind: "file", name };
+			}
+		} else if (COMMAND_START.test(literal.text.replace(/^\s+/, ""))) {
+			const hit = nested(literal.text);
+			if (hit) return hit;
+		}
+	}
+	return undefined;
 }
 
 function refusal(tool: string, name: string) {
@@ -483,7 +601,7 @@ export default function (pi: ExtensionAPI) {
 			const shellCwd = typeof input.cwd === "string" ? resolve(cwd, expandToolPath(input.cwd)) : cwd;
 			hit = shellPrints(input.command, { cwd: shellCwd, isolated: false, depth: 0 })?.name;
 		} else if (event.toolName === "eval" && typeof input.code === "string") {
-			hit = legacyPrintedFile(input.code, cwd, false);
+			hit = codePrints(input.code, input.language === "js" ? "js" : "py", { cwd, isolated: false, depth: 0 })?.name;
 		}
 
 		if (hit !== undefined) return refusal(event.toolName, hit);

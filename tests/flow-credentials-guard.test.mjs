@@ -248,6 +248,13 @@ const evalRefused = [
 	"from pathlib import Path\nprint(Path('config/credentials.json').read_text())",
 	"r = await tool.read({ path: 'mcp.json' })",
 	"print(open('.mcp.json').read())",
+	// File reads and shell strings stay refused when eval is judged by its string literals.
+	"tool.bash({ command: 'cat .env' })",
+	'subprocess.run("cat .env", shell=True)',
+	"script = '''set -e\ncat .env'''\nsh(script)",
+	"print(open(os.path.expanduser('~/.aws/credentials')).read())",
+	"text = Path('.env').read_text()",
+	'x = "unterminated\nprint(open(".env").read())',
 ];
 for (const code of evalRefused) await refused("eval", { language: "py", code });
 
@@ -255,8 +262,23 @@ const evalAllowed = [
 	"await d.commit('docs: say that .env is never printed', [])",
 	"subprocess.run(['docker', 'run', '--env-file', '.env', 'app'])",
 	"print(open('README.md').read())",
+	// Prose in strings is not a read (item 4: 01a20b2c#389, 2026-12-11 journal eval).
+	'r = await d.commit("feat(opencode): add the flow-guard plugin", ["- opencode/plugins/flow-guard refuses read, grep and shell calls that would print a credentials file."])',
+	'entry = "- [/] fold the open backlog items: credentials guard false refusals"\njson.dump({"e": entry}, open(p, "w"))',
+	"msg = '''\nThe guard refused cat .env.\n'''\nprint(msg)",
+	"s = 'jq -r .key data.json'\nsh(s)",
 ];
 for (const code of evalAllowed) await allowed("eval", { language: "py", code });
+
+for (const code of ["await $`cat .env`", "const t = await Bun.file('.env').text()", "sh(`cat ${dir}/.env`)"]) {
+	await refused("eval", { language: "js", code });
+}
+for (const code of [
+	'const body = `the .mcp.json mention is prose`; await d.commit("docs: x", [body])',
+	"// cat .env\nconsole.log(1)",
+]) {
+	await allowed("eval", { language: "js", code });
+}
 
 // Other tools and malformed inputs pass.
 await allowed("write", { path: ".env", content: "FOO=bar\n" });
