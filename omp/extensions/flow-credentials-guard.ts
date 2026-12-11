@@ -16,7 +16,9 @@ import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import {
 	assignmentOf,
 	commandStart,
+	expandVars,
 	parseShell,
+	recordAssignments,
 	type ShellCommand,
 	type ShellPipeline,
 	type ShellWord,
@@ -113,14 +115,6 @@ const HEREDOC = /<<\s*["']?$/;
 const READER_WORD =
 	/(?:^|[\s("'`$|;&\/])(?:cat|tac|nl|head|tail|less|more|bat|batcat|grep|egrep|fgrep|rg|ag|ack|sed|awk|gawk|cut|sort|uniq|jq|yq|xxd|od|hexdump|strings|base64|base32|diff|paste|column|fold|tee|dd|show|blame|cat-file)(?=\s)/;
 const READ_CALL = /(?:\b(?:open|read\w*|file_get_contents|slurp)|\.file)\s*\(/;
-
-// `${NAME}` and `$NAME` (longest name) replaced by a value assigned earlier in the same text; unknown names stay.
-function expandVars(text: string, vars: Map<string, string>): string {
-	return text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (match, braced, bare) => {
-		const value = vars.get(braced ?? bare);
-		return value === undefined ? match : value;
-	});
-}
 
 function expandWord(word: string): string {
 	if (word === "~" || word === "$HOME" || word === "${HOME}") return homedir();
@@ -438,24 +432,6 @@ function cliExempt(pipeline: ShellPipeline, i: number, shape: { name: string; ho
 	return home !== undefined && !HOME_VALUES.includes(home) && home !== homedir() && home !== `${homedir()}/`;
 }
 
-// Same-text variables: a bare assignment or a declaration builtin records its value for later words.
-const DECLARERS: Record<string, true> = { export: true, declare: true, typeset: true, local: true, readonly: true };
-
-function recordAssignments(command: ShellCommand, vars: Map<string, string>) {
-	const start = commandStart(command);
-	let words: ShellWord[];
-	if (start === command.words.length) words = command.words;
-	else if (wordIs(command.words[start], DECLARERS)) words = command.words.slice(start + 1);
-	else return;
-	for (const word of words) {
-		const assignment = assignmentOf(word);
-		if (!assignment) continue;
-		const value = expandWord(expandVars(assignment.value, vars));
-		if (/\s/.test(value)) vars.delete(assignment.name);
-		else vars.set(assignment.name, value);
-	}
-}
-
 function substitutionsPrint(raw: string, scan: Scan): Hit | undefined {
 	for (const script of substitutionScripts(raw)) {
 		const hit = shellPrints(script, { ...scan, isolated: false, depth: scan.depth + 1 });
@@ -468,7 +444,7 @@ const fileHit = (name: string | undefined): Hit | undefined => (name === undefin
 
 function commandPrints(pipeline: ShellPipeline, i: number, scan: Scan): Hit | undefined {
 	const command = pipeline[i];
-	const isolated = scan.isolated || command.subshell > 0;
+	const isolated = scan.isolated || command.groups.length > 0;
 	const nested = (text: string, nestedIsolated: boolean) =>
 		shellPrints(text, { ...scan, isolated: nestedIsolated, depth: scan.depth + 1 });
 	const w = command.words.slice(commandStart(command));

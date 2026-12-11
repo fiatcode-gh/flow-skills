@@ -531,7 +531,7 @@ function publicationTargets(command: string, start: string): Publication[] {
 	const dirs: (string | undefined)[] = [start];
 	for (const pipeline of pipelines) {
 		for (const cmd of pipeline) {
-			const depth = cmd.subshell;
+			const depth = cmd.groups.length;
 			while (dirs.length > depth + 1) dirs.pop();
 			while (dirs.length < depth + 1) dirs.push(dirs[dirs.length - 1]);
 			const at = commandStart(cmd);

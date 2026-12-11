@@ -2,11 +2,19 @@
 // command line runs instead of matching regexes over its raw text. One left-to-right pass, linear in the input.
 // Words keep expansions verbatim (`$NAME`, `${…}`, `$(…)`, `` `…` ``, `<(…)`, `$((…))`): nothing is expanded, so a
 // caller that cares what a substitution runs reads it with `substitutionScripts` and parses that script in turn.
+// Words and heredoc bodies carry their offsets in the parsed text, commands the ids of their enclosing `( … )` groups
+// and whether a pipe feeds them. The module also holds the same-text variable helpers both guards use.
 
-export type ShellWord = { text: string; raw: string; quoted: boolean };
+export type ShellWord = { text: string; raw: string; quoted: boolean; start: number; end: number };
 export type ShellRedirect = { fd: string; op: string; target: ShellWord };
-export type ShellHeredoc = { delimiter: string; quoted: boolean; body: string };
-export type ShellCommand = { words: ShellWord[]; redirects: ShellRedirect[]; heredocs: ShellHeredoc[]; subshell: number };
+export type ShellHeredoc = { delimiter: string; quoted: boolean; body: string; start: number; end: number };
+export type ShellCommand = {
+	words: ShellWord[];
+	redirects: ShellRedirect[];
+	heredocs: ShellHeredoc[];
+	groups: number[];
+	piped: boolean;
+};
 export type ShellPipeline = ShellCommand[];
 
 // Words dropped while they lead a command: they shape control flow but run nothing themselves.
@@ -193,7 +201,7 @@ function readWord(text: string, i: number): { word: ShellWord; end: number } {
 			}
 		}
 	}
-	return { word: { text: value, raw: text.slice(start, i), quoted }, end: i };
+	return { word: { text: value, raw: text.slice(start, i), quoted, start, end: i }, end: i };
 }
 
 // Skips blanks and line continuations between words.
@@ -219,20 +227,23 @@ function readBodies(text: string, i: number, pending: PendingHeredoc[]): number 
 	for (const { heredoc, strip } of pending) {
 		const bodyStart = i;
 		let body = "";
-		let found = false;
+		let delimiterStart = -1;
 		while (i < text.length) {
+			const lineStart = i;
 			const newline = text.indexOf("\n", i);
 			const lineEnd = newline < 0 ? text.length : newline;
 			let line = text.slice(i, lineEnd);
 			if (strip) line = line.replace(/^\t+/, "");
 			i = newline < 0 ? text.length : newline + 1;
 			if (line === heredoc.delimiter) {
-				found = true;
+				delimiterStart = lineStart;
 				break;
 			}
 			body += newline < 0 ? line : `${line}\n`;
 		}
-		heredoc.body = found ? body : text.slice(bodyStart);
+		heredoc.body = delimiterStart >= 0 ? body : text.slice(bodyStart);
+		heredoc.start = bodyStart;
+		heredoc.end = delimiterStart >= 0 ? delimiterStart : text.length;
 	}
 	pending.length = 0;
 	return i;
@@ -241,8 +252,10 @@ function readBodies(text: string, i: number, pending: PendingHeredoc[]): number 
 export function parseShell(text: string): ShellPipeline[] | undefined {
 	const pipelines: ShellPipeline[] = [];
 	let pipeline: ShellPipeline = [];
-	let depth = 0;
-	const fresh = (): ShellCommand => ({ words: [], redirects: [], heredocs: [], subshell: depth });
+	// Ids of the open `(` groups, outermost first; each group takes the next id.
+	const groups: number[] = [];
+	let lastGroup = 0;
+	const fresh = (): ShellCommand => ({ words: [], redirects: [], heredocs: [], groups: [...groups], piped: false });
 	let command = fresh();
 	const pending: PendingHeredoc[] = [];
 	// A newline right after a pipe continues the pipeline instead of ending it.
@@ -275,15 +288,15 @@ export function parseShell(text: string): ShellPipeline[] | undefined {
 				continue;
 			}
 			if (c === "(" && isEmpty(command)) {
-				depth++;
-				command.subshell = depth;
+				groups.push(++lastGroup);
+				command.groups = [...groups];
 				i++;
 				continue;
 			}
 			if (c === ")") {
 				endPipeline();
-				if (depth > 0) depth--;
-				command.subshell = depth;
+				groups.pop();
+				command.groups = [...groups];
 				i++;
 				continue;
 			}
@@ -306,7 +319,7 @@ export function parseShell(text: string): ShellPipeline[] | undefined {
 				const { word, end } = readWord(text, i);
 				i = end;
 				if (op === "<<" || op === "<<-") {
-					const heredoc = { delimiter: word.text, quoted: word.quoted, body: "" };
+					const heredoc = { delimiter: word.text, quoted: word.quoted, body: "", start: 0, end: 0 };
 					command.heredocs.push(heredoc);
 					pending.push({ heredoc, strip: op === "<<-" });
 				} else command.redirects.push({ fd, op, target: word });
@@ -322,13 +335,16 @@ export function parseShell(text: string): ShellPipeline[] | undefined {
 			const pipe = startsAt(text, i, PIPES);
 			if (pipe) {
 				endCommand();
+				command.piped = true;
 				afterPipe = true;
 				i += pipe.length;
 				continue;
 			}
 			fail();
 		}
-		if (depth > 0) return undefined;
+		if (groups.length > 0) return undefined;
+		// A heredoc whose body never started (no newline after its line) has an empty body at the end of the text.
+		readBodies(text, text.length, pending);
 		endPipeline();
 		return pipelines;
 	} catch (error) {
@@ -379,4 +395,34 @@ export function assignmentOf(word: ShellWord): { name: string; value: string } |
 export function commandStart(command: ShellCommand): number {
 	const index = command.words.findIndex((word) => assignmentOf(word) === undefined);
 	return index < 0 ? command.words.length : index;
+}
+
+// `${NAME}` and `$NAME` (longest name) replaced by a value assigned earlier in the same text; unknown names stay.
+export function expandVars(text: string, vars: Map<string, string>): string {
+	return text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (match, braced, bare) => {
+		const value = vars.get(braced ?? bare);
+		return value === undefined ? match : value;
+	});
+}
+
+const DECLARERS: Record<string, true> = { export: true, declare: true, typeset: true, local: true, readonly: true };
+
+// Same-text variables: a bare assignment or a declaration builtin records its value, same-text variables expanded,
+// for later words; a value with whitespace forgets the name. `~` and `$HOME` stay for callers to expand at use.
+export function recordAssignments(command: ShellCommand, vars: Map<string, string>): void {
+	const start = commandStart(command);
+	let words: ShellWord[];
+	if (start === command.words.length) words = command.words;
+	else {
+		const first = command.words[start];
+		if (first.quoted || !Object.hasOwn(DECLARERS, first.text.slice(first.text.lastIndexOf("/") + 1))) return;
+		words = command.words.slice(start + 1);
+	}
+	for (const word of words) {
+		const assignment = assignmentOf(word);
+		if (!assignment) continue;
+		const value = expandVars(assignment.value, vars);
+		if (/\s/.test(value)) vars.delete(assignment.name);
+		else vars.set(assignment.name, value);
+	}
 }
