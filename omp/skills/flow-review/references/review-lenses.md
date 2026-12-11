@@ -28,9 +28,9 @@ Check governing requirements/rules, correctness, regressions, edge cases, compat
 
 Applies to executable behavior/test/validation/migration/type/schema/contract changes. Map each changed behavior to a behavioral regression test; name existing coverage when sufficient. Check boundaries, negative/error/async/integration behavior, invalid states, serialization and compatibility. Never infer TDD chronology from a combined/squashed diff.
 
-## CRF — always
+## CRF — always, except document-only PRs
 
-Run CRF on every change review, like COR. Verify comments/docs against implementation. Check names, cohesion, duplication, abstraction, nesting, separable concerns, and the repository's domain model. No rigid line-count threshold.
+Verify comments/docs against implementation. Check names, cohesion, duplication, abstraction, nesting, separable concerns, and the repository's domain model. No rigid line-count threshold.
 
 Rate each of these craft defects Important. Each one blocks acceptance:
 

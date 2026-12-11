@@ -40,10 +40,15 @@ Prefer OMP-native reads:
 
 - `pr://<number>` / repo-qualified PR URLs for metadata, comments, and review context;
 - `pr://<number>/diff`, `/diff/<i>`, or `/diff/all` for changed files/diff;
-- OMP's `github` tool for repo/file/search/checkouts when enabled;
+- OMP's `github` tool for repo/file/search when enabled;
 - the bundled `reviewer` can inspect `gh pr diff <number>` read-only when `gh` is available.
 
-When local execution against the PR head is required, prefer OMP's GitHub `pr_checkout` operation rather than hand-rolling a user worktree. Verify the checked-out head still equals fresh GitHub metadata before relying on results.
+When local execution against the PR head is required:
+
+- PR reviewer mode: fetch the head inside a fresh clone under `review_tmp`, never `pr_checkout` (`pr-review.md`).
+- Author feedback on the user's own PR: prefer OMP's GitHub `pr_checkout` operation, which `pr_push` needs, rather than hand-rolling a user worktree.
+
+Verify the checked-out head still equals fresh GitHub metadata before relying on results.
 
 OMP's current GitHub tool does not expose a submit-review operation. After the user approves the exact review draft, use `gh api` to submit the batched review. Do not confuse native read/check-out support with publication permission.
 

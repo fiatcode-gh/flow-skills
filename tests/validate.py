@@ -339,7 +339,7 @@ REVIEW_MARKERS=[
     '## Shared evidence contract', '## Change-lens selection', '## Publication gate',
     'TTC only when', 'SEC only when',
     '`reviewer`', '`flow-ttc-reviewer`', '`flow-craft-reviewer`', '`security-reviewer`', '`security_scan`',
-    '`COR run`', '`CRF run`', '`TTC run/skip + reason`', '`SEC run/skip + reason`',
+    '`COR run`', '`CRF run/skip + reason`', '`TTC run/skip + reason`', '`SEC run/skip + reason`',
     'mutation-safe verification rules in `references/pr-review.md`',
     'shared `review_tmp` convention in `references/github-operations.md`',
 ]

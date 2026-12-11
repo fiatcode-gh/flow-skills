@@ -27,7 +27,7 @@ Started work has one open item, on the journal day it started (its origin day), 
 
 1. **Close.** On the origin day, mark the item `[x]` in place, with the detail under it. On a later day, write the `[x]` headline with all detail on that day (Mode B), then change the origin item to `[x] <original text> → [[Journal/<that day>]]`, with no new detail. Cancel the same way with `[-]`: the `[-]` headline says why in one sub-bullet.
 2. **Progress in between.** Log a step finished on a day in between as a normal `[x]` on that day that links `[[Journal/<origin day>]]`. Never open a second `[/]`.
-3. **Unfinished new work.** At session end, write started work that has no item yet as `[/] <text>` on today's journal, with a resume pointer: a checkpoint path, PR, branch or ClickUp task.
+3. **New work.** When work that has no item starts, write it as `[/] <text>` on today's journal right away. Add a resume pointer once one exists: a checkpoint path, PR, branch or ClickUp task.
 4. **Waiting.** Start the text of a blocked `[/]` with `waiting on <who/what>:`, for example `[/] waiting on Var-J's review: bump …`. Remove the prefix when the block clears.
 5. **Ownership.** A `[/]` is the user's work in progress across sessions; a session that resumes the work adopts that item and never writes a new one. A `[/]` is stray when neither its origin day nor a later journal page that links the origin day is within the last 14 days.
 6. **Starting backlog work.** Cut the `[ ]` line from `<Project> Backlog`, from either section, and write `[/] <text> (from [[<Project> Backlog]])` on today's journal. Add nothing to a backlog's `## Done`; leave it as it is.
@@ -55,12 +55,13 @@ When notes are configured, substantive Flow work invokes this mode automatically
 1. Query scoped open work (Mode A).
 2. Record exact source items that match the work. Similar results are context only.
 3. If the session takes ownership of a `[ ]`, move it when action begins (Lifecycle 6); a journal `[ ]`: flip that exact item to `[/]` (`edit` the whole line). Adopt an existing `[/]` as it is (Lifecycle 5). Recon, discussion or someone else's responsibility is not ownership.
+4. Work that matches no item: write its `[/]` when action begins (Lifecycle 3).
 
 **After work**
 
 1. Re-query the same scope before mutating notes.
 2. For exact items this session owned: completed or cancelled → Lifecycle 1; still active → keep `[/]` (Lifecycle 4 when blocked); incomplete and no longer active → back to the Backlog (Lifecycle 8).
-3. Started work with no item that is still unfinished → Lifecycle 3.
+3. An owned `[/]` still open with no resume pointer → add one (Lifecycle 3).
 4. Log substantive completed work using Mode B automatically. An item closed in place is already its entry.
 5. Propose follow-ups per Mode B.
 

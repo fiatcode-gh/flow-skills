@@ -24,7 +24,7 @@ Use `scout` for bounded read-only discovery.
 
 Use `sonic` only for **mechanical leaf work** whose correct implementation is already determined by the contract and local pattern: repetitive call-site/type propagation, fixtures, mappings, imports/moves/renames, explicit table-driven tests, or equivalent bounded edits. Do not delegate design, ambiguous behavior, root-cause diagnosis, contract interpretation, migration semantics, concurrency/error semantics or integration ownership to `sonic`.
 
-Delegation is optional, not ritual. Do the work directly when spawning would cost more than it saves. Normally keep no more than two nested children live at once; configured concurrency is a ceiling, not a target. Do not create overlapping concurrent writers. Nested children share your current workspace; do not request another isolated workspace beneath this unit.
+Delegation is optional, not ritual. Do the work directly when spawning would cost more than it saves. Normally keep no more than two nested children live at once; configured concurrency is a ceiling, not a target. Nested children share your current workspace, so run writing children one at a time (`flow-safety`); do not request another isolated workspace beneath this unit.
 
 Give each writing child an exact bounded surface, a mechanical acceptance check, and permission to run its own focused proof. Tell it to message you through `hub` if implementation judgment is required rather than inventing a contract decision.
 

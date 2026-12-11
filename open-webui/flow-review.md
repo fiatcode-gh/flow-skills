@@ -26,10 +26,12 @@ This skill posts nothing. It is not for feedback on the user's own PR, and it is
    - Then focus on the delta plus affected callers and contracts.
 2. Choose the lenses.
    - Run COR and CRF always.
+   - Exception: a PR that changes only documents (design docs, plans, specs) gets only COR, against the code it describes. Skip CRF, TTC and SEC with that reason.
    - Run TTC only when executable behavior, tests, validation, migrations, types, schemas or contracts changed.
    - Run SEC only when a real security boundary is involved: authentication/authorization, secrets, cryptography, payments, destructive operations, untrusted-input boundaries, privileged filesystem/process/network access, etc.
-   - State the disposition in the reply: `COR run`, `CRF run`, `TTC run/skip + reason`, `SEC run/skip + reason`.
+   - State the disposition in the reply: `COR run`, `CRF run/skip + reason`, `TTC run/skip + reason`, `SEC run/skip + reason`.
    - Reasons cite the changed surface or risk, not cost.
+   - On a re-review, name each lens you do not re-run and why.
 3. Run each applicable lens as a separate pass over the diff and the surrounding code at the head SHA. Lens definitions are in `## Lenses`.
 4. Verify the findings.
    - Verify every Critical/Important finding by reading the cited and surrounding code at the head SHA.
@@ -64,7 +66,7 @@ Check boundaries, negative/error/async/integration behavior, invalid states, ser
 Never infer TDD chronology from a combined/squashed diff.
 Judge coverage by reading the tests; you cannot run them.
 
-**CRF — always.** Run CRF on every change review, like COR. Verify comments/docs against implementation. Check names, cohesion, duplication, abstraction, nesting, separable concerns, and the repository's domain model. No rigid line-count threshold.
+**CRF — always, except document-only PRs (step 2).** Verify comments/docs against implementation. Check names, cohesion, duplication, abstraction, nesting, separable concerns, and the repository's domain model. No rigid line-count threshold.
 
 Rate each of these craft defects Important. In a PR review they are still non-blocking comments (step 5):
 

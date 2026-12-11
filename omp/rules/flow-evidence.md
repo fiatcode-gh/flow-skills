@@ -29,13 +29,16 @@ No material completion/correctness claim without fresh evidence appropriate to t
   - state why the intervening diff cannot affect the reused claim;
   - rerun any proof whose dependency surface is uncertain.
 - Acceptance is a stability barrier for the dependency surface it reviewed.
+- Files a harness loads as instructions (`CLAUDE.md`, `AGENTS.md`, skills, agents, rules) are production, never docs.
 - Every production, asset or build change after acceptance reopens the stability barrier. Before integration or a new `flow_gate` `accept`:
   - run a fresh scoped closure review of the changed tree; Main's own check never replaces it;
   - classify earlier device/manual/external evidence by its owned dependency surface;
   - rerun only affected evidence;
   - explicitly justify reuse of unaffected capsules.
-- Only a docs-only or test-only edit after acceptance may skip that closure review. Write why the edit cannot affect the accepted behavior, rerun the proof the edit touches, show that reason in chat as the receipt, then record `accept` again. Example: a README typo fix → reason and re-`accept`; a one-line production fix → closure review first.
-- A fix after a downstream evidence failure is such a change: it gets its own closure review, even when the closure ceiling (`flow-execution` section 7) was already reached.
+- A docs-only or test-only edit after an acceptance or closure review, before or after `accept`, needs no new closure review. Write why the edit cannot affect the reviewed behavior, rerun the proof the edit touches, show that reason in chat as the receipt, then record `accept`. Example: a README typo fix → reason and `accept`; a one-line production fix → closure review first.
+- A test fixture captured after acceptance is a test-only edit.
+- A rebase or merge after acceptance counts by its diff against the accepted tree. Changes that came only from the base and sit outside the reviewed surface need only the written reason and a new `accept`. Any other production, asset or build difference needs a closure review. Example: a conflict resolution, or a base change to a reviewed file.
+- A fix after a downstream evidence failure is a production change after acceptance: it gets its own closure review, even when the closure ceiling (`flow-execution` section 7) was already reached.
 - `flow_gate` is the mechanical backstop: it records the accepted repository state and blocks verifier dispatch after mutation.
 - Prove a writer's probe restore (`flow-safety`) by comparing the restored file to the captured snapshot, by hash or bytes. `git diff --exit-code <file>` against `HEAD` is not restoration proof when the file was already modified before the probe.
 - Structured evidence receipts must be internally self-consistent.
