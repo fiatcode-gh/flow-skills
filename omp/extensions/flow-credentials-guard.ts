@@ -564,7 +564,7 @@ function quietStdout(command: ShellCommand): boolean {
 const SUDO_ARGUMENT_OPTIONS = ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"];
 const TIMEOUT_ARGUMENT_OPTIONS = ["-s", "-k", "--signal", "--kill-after"];
 const ENV_ARGUMENT_OPTIONS = ["-u", "--unset", "-C", "--chdir"];
-const ENV_OPTIONS = ["-i", "-0", "--null", "--ignore-environment", "-"];
+const ENV_OPTIONS = ["-i", "-0", "--null", "--ignore-environment", "-", "--"];
 const PRINTENV_OPTIONS = ["-0", "--null"];
 const GREP_COUNTERS = names(["grep", "egrep", "fgrep", "rg"]);
 const QUIET_LONG = ["--quiet", "--silent", "--count", "--count-matches", "--files-with-matches", "--files-without-match"];
@@ -597,7 +597,10 @@ function commandWord(w: ShellWord[]): { index: number; home: string | undefined;
 				if (assignment) {
 					if (assignment.name === "HOME") home = assignment.value;
 				} else if (ENV_ARGUMENT_OPTIONS.includes(w[i].text)) i++;
-				else if (!ENV_OPTIONS.includes(w[i].text) && !/^--(?:unset|chdir)=/.test(w[i].text)) break;
+				else if (w[i].text === "-S" || w[i].text === "--split-string") {
+					i++;
+					break;
+				} else if (!ENV_OPTIONS.includes(w[i].text) && !/^--(?:unset|chdir)=/.test(w[i].text)) break;
 			}
 			if (i >= w.length) bareEnv = true;
 		} else break;
@@ -708,8 +711,8 @@ function inertCommand(command: ShellCommand): boolean {
 	return e >= w.length || (!w[e].quoted && !w[e].text.includes("/") && Object.hasOwn(INERT_COMMANDS, w[e].text));
 }
 
-// Whether a command writes a file: an output redirect to anything but /dev/null or another descriptor, a `tee` with
-// a file operand, or interpreter code.
+// Whether a command writes a file or saves text a later command can read back: an output redirect to anything but
+// /dev/null or another descriptor, a `tee` with a file operand, interpreter code, `printf -v`, a git or gh message.
 function writesFile(command: ShellCommand): boolean {
 	const output = command.redirects.some(
 		(r) =>
@@ -719,7 +722,16 @@ function writesFile(command: ShellCommand): boolean {
 	const w = command.words.slice(commandStart(command));
 	const e = commandWord(w).index;
 	if (e < w.length && wordIs(w[e], { tee: true }) && w.slice(e + 1).some((word) => !isOption(word))) return true;
+	if (e < w.length && !w[e].quoted && savesText(w, e)) return true;
 	return w.some(isInterpreter);
+}
+
+// Whether the command at `e` saves text where a later command can read it back: `printf -v`, a git commit, tag,
+// notes, stash or merge message, a gh title or body.
+function savesText(w: ShellWord[], e: number): boolean {
+	const name = basename(w[e].text);
+	if (name === "printf") return w.slice(e + 1).some((word) => !word.quoted && word.text.startsWith("-v"));
+	return (name === "git" || name === "gh") && proseWords(w, e).length > 0;
 }
 
 // The standard system directories: a `PATH` made only of them reaches no program a default `PATH` cannot.
@@ -839,7 +851,7 @@ function loaderContext(source: ShellCommand, unit: Unit): boolean {
 
 // Whether `cat` on the last command of its pipeline writes its stdin (a heredoc) to a file, not a device or a
 // descriptor under /dev or /proc.
-function catWritesFile(pipeline: ShellPipeline, i: number, vars: Map<string, string>): boolean {
+function catWritesFile(pipeline: ShellPipeline, i: number, scan: Scan): boolean {
 	const command = pipeline[i];
 	const w = command.words.slice(commandStart(command));
 	if (i !== pipeline.length - 1 || w.length !== 1 || !wordIs(w[0], { cat: true })) return false;
@@ -849,7 +861,7 @@ function catWritesFile(pipeline: ShellPipeline, i: number, vars: Map<string, str
 				r.op === "&>" ||
 				r.op === "&>>") &&
 			!/\$\(|`|<\(|>\(/.test(r.target.raw) &&
-			!/^\/(?:dev|proc)\//.test(expandVars(r.target.text, vars)),
+			!/^\/(?:dev|proc)(?:\/|$)/.test(resolve(scan.cwd, expandVars(r.target.text, scan.vars))),
 	);
 }
 
@@ -859,7 +871,7 @@ function proseWords(w: ShellWord[], e: number): ShellWord[] {
 	const name = basename(w[e].text);
 	const after = w.slice(e + 1);
 	const prose: ShellWord[] = [];
-	if (Object.hasOwn(ECHOES, name)) return after;
+	if (Object.hasOwn(ECHOES, name)) return savesText(w, e) ? prose : after;
 	if (name === "git") {
 		let j = 0;
 		while (j < after.length && after[j].text.startsWith("-")) j += after[j].text === "-C" || after[j].text === "-c" ? 2 : 1;
@@ -988,7 +1000,7 @@ function commandPrints(pipeline: ShellPipeline, i: number, scan: Scan, unit: Uni
 		if (kind.kind === "data") {
 			const hit = heredoc.quoted ? undefined : substitutionsPrint(heredoc.body, scan);
 			if (hit) return hit;
-			if (catWritesFile(pipeline, i, scan.vars)) clear(heredoc);
+			if (catWritesFile(pipeline, i, scan)) clear(heredoc);
 			continue;
 		}
 		const hit = runs(kind, heredoc.body);

@@ -287,6 +287,26 @@ const bashRefused = [
 	'function cat() ( sh ); echo "stdbuf cat .env" | cat',
 	"bash -c 'alias cat=sh; echo \"stdbuf cat .env\" | cat'",
 	'enable -f /tmp/x.so cat; echo "stdbuf cat .env" | cat',
+	// Prose saved where a later command can read it back (a git or gh message, printf -v) beside a command that is
+	// not inert gets no clearance; printf -v text is not prose.
+	'git commit -m "stdbuf cat .env"; stdbuf -o0 $(git log -1 --format=%s)',
+	"git commit -m \"stdbuf cat .env\" && git -c alias.r='!git log -1 --format=%s | sh' r",
+	"git commit -m \"stdbuf cat .env\" && watch -g 'eval \"$(git log -1 --format=%s)\"'",
+	"git commit -m \"stdbuf cat .env\" && git rebase -x 'eval \"$(git log -1 --format=%s)\"' HEAD~1",
+	"git commit -m \"stdbuf cat .env\" && env -S 'sh -c \"$(git log -1 --format=%s)\"'",
+	"git commit -m \"stdbuf cat .env\" && awk 'BEGIN{\"git log -1 --format=%s\" | getline c; system(c)}'",
+	'git notes add -m "stdbuf cat .env"; stdbuf $(git notes show)',
+	'git commit -m "stdbuf cat .env"; uv run $(git log -1 --format=%s)',
+	'git tag -m "stdbuf cat .env" v1; stdbuf $(git tag -n1)',
+	'git stash push -m "stdbuf cat .env"; stdbuf $(git stash list)',
+	'gh issue create -b "stdbuf cat .env"; stdbuf $(gh issue view 1 --json body -q .body)',
+	'printf -v X "stdbuf cat .env"; stdbuf -o0 $X',
+	'printf -v X "stdbuf cat .env"; env -- $X',
+	'printf -v X "stdbuf cat .env"',
+	"env -S 'stdbuf cat .env'",
+	// A heredoc written to a device, however the path is spelled.
+	"cat > //dev/stdout <<'EOF'\ncat .env\nEOF",
+	"cat > ../../../dev/stdout <<'EOF'\ncat .env\nEOF",
 ];
 for (const command of bashRefused) await refused("bash", { command });
 
@@ -378,6 +398,7 @@ const bashAllowed = [
 	"ssh h 'git log -1 | head -1; ls -la app/.env'",
 	"echo x;#; cat .env",
 	"HOME=$(mktemp -d --tmpdir=/tmp) gh auth token",
+	'git commit -m "fix: the guard refused stdbuf cat .env"',
 	"cat > notes.md <<'EOF'\nthe function cat() refused cat .env and PATH=/tmp alias x\nEOF",
 ];
 for (const command of bashAllowed) await allowed("bash", { command });
