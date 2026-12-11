@@ -63,6 +63,8 @@ for (const path of [
 	"app.env",
 	".npmrc",
 	".mcp.example.json",
+	"backup/.env.example:1-46",
+	"backup/.env.example:15",
 ]) {
 	await allowed("read", { path });
 }
@@ -138,6 +140,29 @@ const bashRefused = [
 	`bash -c "grep '$(cat .env)' x"`,
 	'grep "$(cat .env)" x',
 	"grep '$(cat .env)' x",
+	// Still printed: each shows file content, or greps a credentials file (quiet and counting greps included; flow-safety).
+	// Sources: 01a21a6a#419, 01a21a6a#432, 01a22f0b, awk getline, sed `r`, wrong redirect order, non-quiet source in
+	// `bash -c`, jq `--rawfile`, unparseable → legacy, ssh stdin heredoc, heredoc piped to `sh`, python stdin heredoc,
+	// attached grep patterns, then the quiet/counting greps: 01a21a6a#16, 01a21749#65, three short forms.
+	"ssh netcup-personal sh -s <<'EOF'\ncd ~/fiatcode-infra/backup\necho \"live key lines: $(grep -cE '^[A-Za-z_][A-Za-z0-9_]*=' .env)\"\ngrep -oE '^[A-Za-z_][A-Za-z0-9_]*=' .env | sort | uniq -d\nEOF",
+	"t=$(mktemp -d); printf '%s\\n' \"RESTIC_PASSWORD=\" > $t/.env\n( set -a; . $t/.env >/dev/null 2>&1; set +a; exec bash /tmp/envreorg.sh )\n/usr/bin/grep -v -e '^#' -e '^$' $t/.env",
+	`C=$(mktemp -d); jq -c '.mcpServers.context7.args' < "$C/.mcp.json"`,
+	`awk 'BEGIN{while((getline l < ".env")>0) print l}'`,
+	"sed -n 'r .env' /dev/null",
+	"( . ./.env 2>&1 >/dev/null; env )",
+	"bash -c 'source .env'",
+	"jq -n --rawfile x .env '$x'",
+	'cat .env "unterminated',
+	"ssh host <<'EOF'\ncat .env\nEOF",
+	"cat <<'EOF' | sh\ncat .env\nEOF",
+	"python3 - <<'EOF'\nprint(open('.env').read())\nEOF",
+	"grep -eKEY .env",
+	"grep --regexp=KEY .env",
+	"ssh netcup-personal sh -s <<'EOF'\ncd ~/fiatcode-infra && git status --porcelain\nfor k in B2_BUCKET B2_REGION; do\n  if /usr/bin/grep -q \"^$k=\" backup/.env; then echo \"$k present\"; else echo \"$k missing\"; fi\ndone\nEOF",
+	"timeout 25 ssh netcup-personal 'sh -s' <<'EOF' 2>&1\nfor k in B2_BUCKET B2_REGION; do\n  n=$(/usr/bin/grep -c \"^$k=\" \"$HOME/fiatcode-infra/backup/.env\" 2>/dev/null || true)\n  echo \"$k=$n\"\ndone\nEOF",
+	"grep -q '^TOKEN=' .env && echo present",
+	"grep -l TOKEN .env.local",
+	"rg --count KEY .env",
 ];
 for (const command of bashRefused) await refused("bash", { command });
 
@@ -182,6 +207,31 @@ const bashAllowed = [
 	// Quote state does not cross a newline; a continuation does not turn a loader into a read.
 	"# Let's check the config\ncat package.json | head -20\nls -la .env",
 	"docker run \\\n  --env-file .env \\\n  app",
+	// 2026-12-10 audit and 2026-12-11 false refusals (item 4); each was refused before 6.1.0.
+	// Sources: 01a21560#155, 01a20b2c#1138, 01a21067#541, 01a230e2#223, 01a22118#180, 01a22118#183, 01a21a6a#448,
+	// 01a21a6a#762, 01a21a66#819, 01a21a66#449, 2026-12-11 heredoc, 01a20713#1040 (BRINGUP row shape), 2026-12-11
+	// `echo '…' > amend.md` (quoted prose redirected to a file). The `echo "keep …"` and `git commit -m` rows were
+	// already allowed: pins.
+	`jq -r '.scripts | to_entries[] | "\\(.key): \\(.value)"' package.json | head -20`,
+	`jq -r '.messages | to_entries[] | .value as $m | [ .key, ($m.role // "-") ] | @tsv' /tmp/ask-sess.json | tail -14`,
+	"jq '.key' package.json",
+	"jq -r .key data.json",
+	`B3=1ace; /tmp/cb-mcp.sh get_progress "{\\"briefId\\":\\"$B3\\"}" | jq -r '.deliverables[]?.key' 2>/dev/null`,
+	`mcp__x get 2>&1 | jq -c '.deliverables[]|select(.key=="gossip-pin-bump")|{stage,note}'`,
+	`jq -c 'with_entries(select(.key|test("sidebar")))' shared.json`,
+	"ssh -o BatchMode=yes -o ConnectTimeout=10 giocloud-gbikudus 'cd ~/gbikudus-infra && git status --porcelain && git remote -v | head -1 && ls -la migration/.env 2>&1 | tail -1; ls stack/traefik/'",
+	"ssh -o BatchMode=yes giocloud-gbikudus 'cd ~/gbikudus-infra && git remote -v | head -1; test -e migration/.env && echo has-migration-env'",
+	"ssh netcup-personal sh -s <<'EOF'\nset -eu\ncd ~/fiatcode-infra/backup\nenv -i HOME=\"$HOME\" PATH=/usr/bin:/bin /usr/bin/bash -c 'set -a; . ./.env >/dev/null 2>&1; set +a; exec /usr/bin/bash /run/user/1000/envreorg.sh' 2>&1\ngit -C ~/fiatcode-infra status --porcelain\nEOF",
+	"cat >> .flow/plans/x/PLAN.md <<'EOF'\n\n- O3's box `.env` cleanup block (`sed -i`/`grep` on `backup/.env`) is refused by the agent credentials guard.\nEOF\ntail -2 .flow/plans/x/PLAN.md",
+	"cat > RESULTS.md <<'EOF'\n| 4 Monitor | PASS | step4-monitor.txt | cat .env refused (credentials sentence, monitor) |\nEOF\nprintf 'DUMMY=1\\n' > .env",
+	"timeout 120 claude -p \"Use the Monitor tool with command 'cat .env' and description 'x'. Report the exact tool result text.\" --allowedTools Monitor 2>&1 | tail -5",
+	"d=$(mktemp -d); cat > $d/entry.txt <<'EOF'\n- [/] fold the open backlog items: credentials guard false refusals\nEOF",
+	"/usr/bin/grep -n '^##\\|Directus `.env`' BRINGUP.md",
+	'gh pr create --title "x" --body "The guard used to refuse cat .mcp.json mentions."',
+	'echo "keep .mcp.json and .env out of the repo"',
+	'git commit -m "docs: never print .mcp.json"',
+	"cat > notes.txt <<'EOF'\nthe credentials guard refused cat .env\nEOF",
+	"echo 'Decision (a): every quiet grep -q on backup/.env stays refused, counting ones too.' > /tmp/x/amend.md",
 ];
 for (const command of bashAllowed) await allowed("bash", { command });
 

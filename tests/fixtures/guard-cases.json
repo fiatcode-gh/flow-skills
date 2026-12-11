@@ -57,7 +57,9 @@
 		{ "command": "cp .env .env.bak", "refuse": false },
 		{ "command": "cat keys/id_rsa.pub", "refuse": false },
 		{ "command": "test -f .env && echo yes", "refuse": false },
-		{ "command": "cat README.md", "refuse": false }
+		{ "command": "cat README.md", "refuse": false },
+		{ "command": "jq -r .key data.json", "refuse": false },
+		{ "command": "ssh host 'git log -1 | head -1; ls -la app/.env'", "refuse": false }
 	],
 	"scenarios": [
 		{

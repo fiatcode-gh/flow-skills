@@ -5,17 +5,27 @@
  * is a `bash` or `eval` call whose text would print one; loading the file into a program stays allowed. The guard
  * refuses and never asks, in every session, headless subagents included. Stateless: it reads only the tool input.
  * It is a backstop for the common shapes, not a sandbox (misses: docs/OMP-COMPATIBILITY.md).
+ * `bash` text is read as shell words (omp/lib/shell-words.ts); text the lexer cannot read falls back to the old
+ * text scan.
  */
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, resolve } from "node:path";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import {
+	commandStart,
+	parseShell,
+	type ShellCommand,
+	type ShellPipeline,
+	type ShellWord,
+	substitutionScripts,
+} from "../lib/shell-words.ts";
 import { expandToolPath, nonFileUrlPath } from "../lib/tool-path.ts";
 
 type ToolInput = Record<string, unknown>;
 
 // Rule 1: what a credentials file is, decided on the last segment of an absolute path.
-const EXAMPLE_NAME = /(?:^|[._-])(?:example|sample)(?:[._-]|$)/i;
+const EXAMPLE_NAME = /(?:^|[._-])(?:example|sample)(?:[._:-]|$)/i;
 const CREDENTIALS_EXTENSIONS: Record<string, true> = {
 	"": true,
 	".json": true,
@@ -153,7 +163,9 @@ function hitPrints(text: string, start: number, end: number, shell: boolean): bo
 	return READ_CALL.test(text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd));
 }
 
-function printedCredentialsFile(text: string, cwd: string, shell: boolean): string | undefined {
+// The old regex scan over raw text: the fallback for text the shell lexer cannot read, and the eval scan until eval
+// code is read by its own tokenizer.
+function legacyPrintedFile(text: string, cwd: string, shell: boolean): string | undefined {
 	for (const match of text.matchAll(PATH_WORD)) {
 		const word = match[0].replace(/[.,:]+$/, "");
 		if (word === "") continue;
@@ -163,6 +175,288 @@ function printedCredentialsFile(text: string, cwd: string, shell: boolean): stri
 		if (hitPrints(text, start, start + match[0].length, shell)) return basename(absolute);
 	}
 	return undefined;
+}
+
+// Rule 3, bash: the text read as shell words. Each command is judged by what its words run, so a credentials name
+// only counts where the command would print that file.
+type Scan = { cwd: string; isolated: boolean; depth: number };
+type Hit = { kind: "file"; name: string };
+
+const MAX_DEPTH = 8;
+const SHELLS: Record<string, true> = { bash: true, sh: true, zsh: true, dash: true, ksh: true, fish: true };
+const SHELL_SCRIPT_OPTION = /^-[A-Za-z]*c[A-Za-z]*$/;
+const SSH_ARGUMENT_OPTIONS: Record<string, true> = Object.fromEntries(
+	["-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w"].map(
+		(option) => [option, true],
+	),
+);
+const INTERPRETER = /^(?:python[0-9.]*|node|bun|deno|perl|ruby|php)$/;
+const JS_INTERPRETERS: Record<string, true> = { node: true, bun: true, deno: true };
+const CODE_OPTIONS: Record<string, true> = { "-c": true, "-e": true, "-r": true, "-p": true, "--eval": true, "--print": true };
+const READERS: Record<string, true> = Object.fromEntries(
+	[
+		...["cat", "tac", "nl", "head", "tail", "less", "more", "bat", "batcat", "grep", "egrep", "fgrep", "rg", "ag", "ack"],
+		...["sed", "awk", "gawk", "cut", "sort", "uniq", "jq", "yq", "xxd", "od", "hexdump", "strings", "base64", "base32"],
+		...["diff", "paste", "column", "fold", "tee", "dd", "show", "blame", "cat-file", "mawk", "nawk", "gojq", "jaq"],
+	].map((reader) => [reader, true]),
+);
+const GREP_READERS: Record<string, true> = { grep: true, egrep: true, fgrep: true, ag: true, ack: true, rg: true };
+const JQ_READERS: Record<string, true> = { jq: true, yq: true, gojq: true, jaq: true };
+const SED_READERS: Record<string, true> = { sed: true };
+const AWK_READERS: Record<string, true> = { awk: true, gawk: true, mawk: true, nawk: true };
+const GREP_ARGUMENT_OPTIONS = [
+	...["-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--regexp", "--file", "--max-count", "--after-context"],
+	...["--before-context", "--context", "--include", "--exclude", "--exclude-dir", "--label"],
+];
+const RG_ARGUMENT_OPTIONS = [
+	...GREP_ARGUMENT_OPTIONS,
+	...["-g", "--glob", "--iglob", "-t", "--type", "-T", "--type-not", "-r", "--replace", "-M", "--max-columns", "-E"],
+	...["--encoding", "--pre", "--pre-glob", "--sort", "--sortr", "-j", "--threads", "--max-depth"],
+];
+const JQ_ONE_ARGUMENT = ["--indent", "-L", "-o", "--output-format", "-p", "--input-format", "-I", "-f", "--from-file"];
+const YQ_SUBCOMMANDS: Record<string, true> = { eval: true, e: true, "eval-all": true, ea: true };
+
+// A word names `name` when it is unquoted and its last path segment is `name`.
+const wordIs = (word: ShellWord, names: Record<string, true>) => !word.quoted && Object.hasOwn(names, basename(word.text));
+const isOption = (word: ShellWord) => word.text.length > 1 && word.text.startsWith("-");
+
+// The credentials file a word names: the word, the part after its last `=` and the part after its last `:`.
+function candidateName(word: ShellWord, cwd: string): string | undefined {
+	const text = word.text;
+	if (text === "" || /\s/.test(text)) return undefined;
+	for (const part of [text, text.slice(text.lastIndexOf("=") + 1), text.slice(text.lastIndexOf(":") + 1)]) {
+		const stripped = part.replace(/[.,:]+$/, "");
+		if (stripped === "") continue;
+		const absolute = resolve(cwd, expandWord(stripped));
+		if (isCredentialsFile(absolute)) return basename(absolute);
+	}
+	return undefined;
+}
+
+// Whether an option word is `short`/`long` itself, `long=…`, or `short` with its argument attached (`-eKEY`).
+const optionGiven = (text: string, short: string[], long: string[]) =>
+	long.some((option) => text === option || text.startsWith(`${option}=`)) || short.some((option) => text.startsWith(option));
+
+// Indices in `w` after reader `k` that hold no file to print: the grep pattern, the jq/sed/awk program, and the
+// argument of grep's `-e`/`--regexp`.
+function exemptPositions(w: ShellWord[], k: number): Set<number> {
+	const exempt = new Set<number>();
+	const reader = basename(w[k].text);
+	let arity: (text: string) => number;
+	let programGiven: (text: string) => boolean;
+	let start = k + 1;
+	if (Object.hasOwn(GREP_READERS, reader)) {
+		const options = reader === "rg" ? RG_ARGUMENT_OPTIONS : GREP_ARGUMENT_OPTIONS;
+		arity = (text) => (options.includes(text) ? 1 : 0);
+		programGiven = (text) => optionGiven(text, ["-e", "-f"], ["--regexp", "--file"]);
+	} else if (Object.hasOwn(JQ_READERS, reader)) {
+		if (reader === "yq" && start < w.length && Object.hasOwn(YQ_SUBCOMMANDS, w[start].text)) start++;
+		arity = (text) =>
+			["--arg", "--argjson", "--slurpfile", "--rawfile"].includes(text) ? 2 : JQ_ONE_ARGUMENT.includes(text) ? 1 : 0;
+		programGiven = (text) => text === "-f" || text === "--from-file" || text.startsWith("--from-file=");
+	} else if (Object.hasOwn(SED_READERS, reader)) {
+		arity = (text) => (["-e", "-f", "-l", "--expression", "--file", "--line-length"].includes(text) ? 1 : 0);
+		programGiven = (text) => optionGiven(text, ["-e", "-f"], ["--expression", "--file"]);
+	} else if (Object.hasOwn(AWK_READERS, reader)) {
+		arity = (text) => (["-F", "-v", "-f", "-i", "-l", "--field-separator", "--assign", "--file"].includes(text) ? 1 : 0);
+		programGiven = (text) => optionGiven(text, ["-f"], ["--file"]);
+	} else return exempt;
+
+	let program: number | undefined;
+	let given = false;
+	let operands = false;
+	for (let i = start; i < w.length; i++) {
+		const text = w[i].text;
+		if (operands || !isOption(w[i])) {
+			program ??= i;
+			continue;
+		}
+		if (text === "--") {
+			operands = true;
+			continue;
+		}
+		if (programGiven(text)) given = true;
+		if (Object.hasOwn(GREP_READERS, reader) && (text === "-e" || text === "--regexp")) exempt.add(i + 1);
+		i += arity(text);
+	}
+	if (!given && program !== undefined) exempt.add(program);
+	return exempt;
+}
+
+// After `ssh` at `s` and its options and host, the remote command words; undefined when no host follows.
+function sshRemote(w: ShellWord[], s: number): ShellWord[] | undefined {
+	let i = s + 1;
+	while (i < w.length && isOption(w[i])) i += Object.hasOwn(SSH_ARGUMENT_OPTIONS, w[i].text) ? 2 : 1;
+	return i < w.length ? w.slice(i + 1) : undefined;
+}
+
+// The script after a shell runner's `-c` cluster, or undefined when the runner reads its script from stdin.
+function shellScript(w: ShellWord[], r: number): ShellWord | undefined {
+	let i = r + 1;
+	let script = false;
+	for (; i < w.length && isOption(w[i]); i++) if (SHELL_SCRIPT_OPTION.test(w[i].text)) script = true;
+	return script ? w[i] : undefined;
+}
+
+const languageOf = (word: ShellWord): "py" | "js" => (Object.hasOwn(JS_INTERPRETERS, basename(word.text)) ? "js" : "py");
+const isInterpreter = (word: ShellWord) => !word.quoted && INTERPRETER.test(basename(word.text));
+
+// What a heredoc on `pipeline[i]` feeds: a shell, an interpreter's code, or plain data.
+type HeredocKind = { kind: "shell" } | { kind: "code"; language: "py" | "js" } | { kind: "data" };
+
+function heredocKind(pipeline: ShellPipeline, i: number): HeredocKind {
+	for (const command of pipeline.slice(i)) {
+		const w = command.words.slice(commandStart(command));
+		const runner = w.findIndex((word) => wordIs(word, SHELLS));
+		if (runner >= 0 && !w.slice(runner + 1).some((word) => isOption(word) && SHELL_SCRIPT_OPTION.test(word.text))) {
+			return { kind: "shell" };
+		}
+		const ssh = w.findIndex((word) => wordIs(word, { ssh: true }));
+		if (ssh >= 0) {
+			const remote = sshRemote(w, ssh) ?? [];
+			const words = parseShell(remote.map((word) => word.text).join(" "))?.[0]?.[0]?.words ?? [];
+			if (remote.length === 0 || (words.length > 0 && wordIs(words[0], SHELLS) && words.slice(1).every(isOption))) {
+				return { kind: "shell" };
+			}
+		}
+		const interpreter = w.findIndex(isInterpreter);
+		if (interpreter >= 0 && w.slice(interpreter + 1).every((word) => word.text.startsWith("-"))) {
+			return { kind: "code", language: languageOf(w[interpreter]) };
+		}
+	}
+	return { kind: "data" };
+}
+
+// Rule 3: a `.`/`source` whose stdout is discarded, with stderr sent after it or discarded too.
+function quietStdout(command: ShellCommand): boolean {
+	const { redirects } = command;
+	if (redirects.some((r) => (r.op === "&>" || r.op === "&>>") && r.target.text === "/dev/null")) return true;
+	const quiet = redirects.findIndex(
+		(r) => (r.fd === "" || r.fd === "1") && (r.op === ">" || r.op === ">>") && r.target.text === "/dev/null",
+	);
+	if (quiet < 0) return false;
+	return redirects
+		.slice(quiet + 1)
+		.some(
+			(r) =>
+				r.fd === "2" &&
+				((r.op === ">&" && r.target.text === "1") || ((r.op === ">" || r.op === ">>") && r.target.text === "/dev/null")),
+		);
+}
+
+function substitutionsPrint(raw: string, scan: Scan): Hit | undefined {
+	for (const script of substitutionScripts(raw)) {
+		const hit = shellPrints(script, { ...scan, isolated: false, depth: scan.depth + 1 });
+		if (hit) return hit;
+	}
+	return undefined;
+}
+
+const fileHit = (name: string | undefined): Hit | undefined => (name === undefined ? undefined : { kind: "file", name });
+
+function commandPrints(pipeline: ShellPipeline, i: number, scan: Scan): Hit | undefined {
+	const command = pipeline[i];
+	const isolated = scan.isolated || command.subshell > 0;
+	const nested = (text: string, nestedIsolated: boolean) =>
+		shellPrints(text, { ...scan, isolated: nestedIsolated, depth: scan.depth + 1 });
+	const w = command.words.slice(commandStart(command));
+
+	for (const raw of [...command.words.map((word) => word.raw), ...command.redirects.map((r) => r.target.raw)]) {
+		const hit = substitutionsPrint(raw, scan);
+		if (hit) return hit;
+	}
+	for (const redirect of command.redirects) {
+		if (redirect.op !== "<" && redirect.op !== "<>") continue;
+		const hit = fileHit(candidateName(redirect.target, scan.cwd));
+		if (hit) return hit;
+	}
+	if (w.length > 1 && !w[0].quoted && (w[0].text === "." || w[0].text === "source")) {
+		const name = candidateName(w[1], scan.cwd);
+		if (name !== undefined) return isolated && quietStdout(command) ? undefined : { kind: "file", name };
+	}
+	const runner = w.findIndex((word) => wordIs(word, SHELLS));
+	if (runner >= 0) {
+		const script = shellScript(w, runner);
+		const hit = script && nested(script.text, true);
+		if (hit) return hit;
+	}
+	const ssh = w.findIndex((word) => wordIs(word, { ssh: true }));
+	if (ssh >= 0) {
+		const remote = (sshRemote(w, ssh) ?? []).map((word) => word.text).join(" ");
+		const hit = remote !== "" ? nested(remote, true) : undefined;
+		if (hit) return hit;
+	}
+	if (w.length > 0 && wordIs(w[0], { eval: true })) {
+		const hit = nested(
+			w
+				.slice(1)
+				.map((word) => word.text)
+				.join(" "),
+			false,
+		);
+		if (hit) return hit;
+	}
+	const interpreter = w.findIndex(isInterpreter);
+	if (interpreter >= 0) {
+		const option = w.findIndex((word, j) => j > interpreter && Object.hasOwn(CODE_OPTIONS, word.text));
+		const code = option >= 0 ? w[option + 1] : undefined;
+		const hit = code && codePrints(code.text, languageOf(w[interpreter]), { ...scan, depth: scan.depth + 1 });
+		if (hit) return hit;
+	}
+	for (const heredoc of command.heredocs) {
+		const kind = heredocKind(pipeline, i);
+		let hit: Hit | undefined;
+		if (kind.kind === "shell") hit = nested(heredoc.body, true);
+		else if (kind.kind === "code") hit = codePrints(heredoc.body, kind.language, { ...scan, depth: scan.depth + 1 });
+		else if (!heredoc.quoted) hit = substitutionsPrint(heredoc.body, scan);
+		if (hit) return hit;
+	}
+	return readerPrints(w, scan.cwd);
+}
+
+// Rule 9: a credentials word printed by the nearest reader before it, outside that reader's pattern/program; sed and
+// awk programs are also scanned for file names they read themselves (`getline < ".env"`, `r .env`).
+function readerPrints(w: ShellWord[], cwd: string): Hit | undefined {
+	let reader = -1;
+	let exempt = new Set<number>();
+	for (let j = 0; j < w.length; j++) {
+		if (wordIs(w[j], READERS)) {
+			reader = j;
+			exempt = exemptPositions(w, j);
+			if (Object.hasOwn(SED_READERS, basename(w[j].text)) || Object.hasOwn(AWK_READERS, basename(w[j].text))) {
+				for (const later of w.slice(j + 1)) {
+					for (const match of later.text.matchAll(PATH_WORD)) {
+						const word = match[0].replace(/[.,:]+$/, "");
+						if (word === "") continue;
+						const absolute = resolve(cwd, expandWord(word));
+						if (isCredentialsFile(absolute)) return { kind: "file", name: basename(absolute) };
+					}
+				}
+			}
+			continue;
+		}
+		if (reader < 0 || exempt.has(j)) continue;
+		const hit = fileHit(candidateName(w[j], cwd));
+		if (hit) return hit;
+	}
+	return undefined;
+}
+
+function shellPrints(text: string, scan: Scan): Hit | undefined {
+	const pipelines = scan.depth > MAX_DEPTH ? undefined : parseShell(text);
+	if (pipelines === undefined) return fileHit(legacyPrintedFile(text, scan.cwd, true));
+	for (const pipeline of pipelines) {
+		for (let i = 0; i < pipeline.length; i++) {
+			const hit = commandPrints(pipeline, i, scan);
+			if (hit) return hit;
+		}
+	}
+	return undefined;
+}
+
+// Interpreter code (`python -c`, a heredoc fed to `node`); read by the legacy scan until eval gets its own tokenizer.
+function codePrints(code: string, language: "py" | "js", scan: Scan): Hit | undefined {
+	return fileHit(legacyPrintedFile(code, scan.cwd, false));
 }
 
 function refusal(tool: string, name: string) {
@@ -187,9 +481,9 @@ export default function (pi: ExtensionAPI) {
 			hit = grepCredentialsFile(cwd, input.path);
 		} else if (event.toolName === "bash" && typeof input.command === "string") {
 			const shellCwd = typeof input.cwd === "string" ? resolve(cwd, expandToolPath(input.cwd)) : cwd;
-			hit = printedCredentialsFile(input.command, shellCwd, true);
+			hit = shellPrints(input.command, { cwd: shellCwd, isolated: false, depth: 0 })?.name;
 		} else if (event.toolName === "eval" && typeof input.code === "string") {
-			hit = printedCredentialsFile(input.code, cwd, false);
+			hit = legacyPrintedFile(input.code, cwd, false);
 		}
 
 		if (hit !== undefined) return refusal(event.toolName, hit);
