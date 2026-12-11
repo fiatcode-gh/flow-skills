@@ -6,13 +6,15 @@
  * refuses and never asks, in every session, headless subagents included. Stateless: it reads only the tool input.
  * It is a backstop for the common shapes, not a sandbox (misses: docs/OMP-COMPATIBILITY.md).
  * `bash` text is read as shell words (omp/lib/shell-words.ts) and `eval` code by its string literals; text either
- * reader cannot read falls back to the old text scan.
+ * reader cannot read falls back to the old text scan. The guard also refuses the CLIs that show a stored credential:
+ * `claude mcp get`, `gh auth token`, bare `printenv` and bare `env`.
  */
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, resolve } from "node:path";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import {
+	assignmentOf,
 	commandStart,
 	parseShell,
 	type ShellCommand,
@@ -112,6 +114,14 @@ const READER_WORD =
 	/(?:^|[\s("'`$|;&\/])(?:cat|tac|nl|head|tail|less|more|bat|batcat|grep|egrep|fgrep|rg|ag|ack|sed|awk|gawk|cut|sort|uniq|jq|yq|xxd|od|hexdump|strings|base64|base32|diff|paste|column|fold|tee|dd|show|blame|cat-file)(?=\s)/;
 const READ_CALL = /(?:\b(?:open|read\w*|file_get_contents|slurp)|\.file)\s*\(/;
 
+// `${NAME}` and `$NAME` (longest name) replaced by a value assigned earlier in the same text; unknown names stay.
+function expandVars(text: string, vars: Map<string, string>): string {
+	return text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (match, braced, bare) => {
+		const value = vars.get(braced ?? bare);
+		return value === undefined ? match : value;
+	});
+}
+
 function expandWord(word: string): string {
 	if (word === "~" || word === "$HOME" || word === "${HOME}") return homedir();
 	for (const prefix of ["~/", "$HOME/", "${HOME}/"]) {
@@ -179,8 +189,8 @@ function legacyPrintedFile(text: string, cwd: string, shell: boolean): string | 
 
 // Rule 3, bash: the text read as shell words. Each command is judged by what its words run, so a credentials name
 // only counts where the command would print that file.
-type Scan = { cwd: string; isolated: boolean; depth: number };
-type Hit = { kind: "file"; name: string };
+type Scan = { cwd: string; isolated: boolean; depth: number; vars: Map<string, string> };
+type Hit = { kind: "file"; name: string } | { kind: "cli"; name: string };
 
 const MAX_DEPTH = 8;
 const SHELLS: Record<string, true> = { bash: true, sh: true, zsh: true, dash: true, ksh: true, fish: true };
@@ -221,13 +231,13 @@ const wordIs = (word: ShellWord, names: Record<string, true>) => !word.quoted &&
 const isOption = (word: ShellWord) => word.text.length > 1 && word.text.startsWith("-");
 
 // The credentials file a word names: the word, the part after its last `=` and the part after its last `:`.
-function candidateName(word: ShellWord, cwd: string): string | undefined {
+function candidateName(word: ShellWord, cwd: string, vars: Map<string, string>): string | undefined {
 	const text = word.text;
 	if (text === "" || /\s/.test(text)) return undefined;
 	for (const part of [text, text.slice(text.lastIndexOf("=") + 1), text.slice(text.lastIndexOf(":") + 1)]) {
 		const stripped = part.replace(/[.,:]+$/, "");
 		if (stripped === "") continue;
-		const absolute = resolve(cwd, expandWord(stripped));
+		const absolute = resolve(cwd, expandWord(expandVars(stripped, vars)));
 		if (isCredentialsFile(absolute)) return basename(absolute);
 	}
 	return undefined;
@@ -344,6 +354,108 @@ function quietStdout(command: ShellCommand): boolean {
 		);
 }
 
+// Item 5: the CLIs that show a stored credential. Wrappers are stripped first; `env` with nothing to run is `env`.
+const SUDO_ARGUMENT_OPTIONS = ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"];
+const TIMEOUT_ARGUMENT_OPTIONS = ["-s", "-k", "--signal", "--kill-after"];
+const ENV_ARGUMENT_OPTIONS = ["-u", "--unset", "-C", "--chdir"];
+const ENV_OPTIONS = ["-i", "-0", "--null", "--ignore-environment", "-"];
+const PRINTENV_OPTIONS = ["-0", "--null"];
+const GREP_COUNTERS: Record<string, true> = { grep: true, egrep: true, fgrep: true, rg: true };
+const QUIET_LONG = ["--quiet", "--silent", "--count", "--count-matches", "--files-with-matches", "--files-without-match"];
+const HOME_VALUES = ["~", "~/", "$HOME", "${HOME}"];
+
+// The CLI shape `w` runs, with the `HOME` an `env` wrapper gives it.
+function cliShape(w: ShellWord[]): { name: string; home: string | undefined } | undefined {
+	let i = 0;
+	let home: string | undefined;
+	const at = (name: string) => i < w.length && wordIs(w[i], { [name]: true });
+	while (i < w.length) {
+		if (at("sudo")) {
+			for (i++; i < w.length && isOption(w[i]); i++) if (SUDO_ARGUMENT_OPTIONS.includes(w[i].text)) i++;
+		} else if (at("command") || at("exec") || at("nohup") || at("time")) i++;
+		else if (at("nice")) {
+			i++;
+			if (i < w.length && w[i].text === "-n") i += 2;
+		} else if (at("timeout")) {
+			for (i++; i < w.length && isOption(w[i]); i++) if (TIMEOUT_ARGUMENT_OPTIONS.includes(w[i].text)) i++;
+			i++;
+		} else if (at("env")) {
+			for (i++; i < w.length; i++) {
+				const assignment = assignmentOf(w[i]);
+				if (assignment) {
+					if (assignment.name === "HOME") home = assignment.value;
+				} else if (ENV_ARGUMENT_OPTIONS.includes(w[i].text)) i++;
+				else if (!ENV_OPTIONS.includes(w[i].text) && !/^--(?:unset|chdir)=/.test(w[i].text)) break;
+			}
+			if (i >= w.length) return { name: "env", home };
+		} else break;
+	}
+	const rest = w.slice(i);
+	const plain = (j: number, text: string) => j < rest.length && !rest[j].quoted && rest[j].text === text;
+	if (rest.length === 0 || rest[0].quoted) return undefined;
+	const first = basename(rest[0].text);
+	if (first === "claude" && plain(1, "mcp") && plain(2, "get")) return { name: "claude mcp get", home };
+	if (first === "gh" && plain(1, "auth") && plain(2, "token")) return { name: "gh auth token", home };
+	if (first === "printenv" && rest.slice(1).every((word) => PRINTENV_OPTIONS.includes(word.text))) {
+		return { name: "printenv", home };
+	}
+	return undefined;
+}
+
+// Whether the CLI on `pipeline[i]` shows nothing: its stdout goes to a quiet or counting grep or to /dev/null, or
+// (`claude mcp get`, `gh auth token`) it runs with a scratch `HOME`.
+function cliExempt(pipeline: ShellPipeline, i: number, shape: { name: string; home: string | undefined }, scan: Scan) {
+	const next = pipeline[i + 1];
+	if (next) {
+		const w = next.words.slice(commandStart(next));
+		if (w.length > 0 && wordIs(w[0], GREP_COUNTERS)) {
+			const flags = basename(w[0].text) === "rg" ? /[qcl]/ : /[qclL]/;
+			const quiet = w
+				.slice(1)
+				.some((word) => QUIET_LONG.includes(word.text) || (/^-[A-Za-z]+$/.test(word.text) && flags.test(word.text)));
+			if (quiet) return true;
+		}
+	}
+	const { redirects } = pipeline[i];
+	if (
+		redirects.some(
+			(r) =>
+				r.target.text === "/dev/null" &&
+				(((r.fd === "" || r.fd === "1") && (r.op === ">" || r.op === ">>")) || r.op === "&>" || r.op === "&>>"),
+		)
+	) {
+		return true;
+	}
+	if (shape.name !== "claude mcp get" && shape.name !== "gh auth token") return false;
+	const command = pipeline[i];
+	let home = scan.vars.get("HOME");
+	for (const word of command.words.slice(0, commandStart(command))) {
+		const assignment = assignmentOf(word);
+		if (assignment?.name === "HOME") home = assignment.value;
+	}
+	home = shape.home ?? home;
+	// Scratch: any HOME but the user's own home directory.
+	return home !== undefined && !HOME_VALUES.includes(home) && home !== homedir() && home !== `${homedir()}/`;
+}
+
+// Same-text variables: a bare assignment or a declaration builtin records its value for later words.
+const DECLARERS: Record<string, true> = { export: true, declare: true, typeset: true, local: true, readonly: true };
+
+function recordAssignments(command: ShellCommand, vars: Map<string, string>) {
+	const start = commandStart(command);
+	let words: ShellWord[];
+	if (start === command.words.length) words = command.words;
+	else if (wordIs(command.words[start], DECLARERS)) words = command.words.slice(start + 1);
+	else return;
+	for (const word of words) {
+		const assignment = assignmentOf(word);
+		if (!assignment) continue;
+		const value = expandWord(expandVars(assignment.value, vars));
+		if (/\s/.test(value)) vars.delete(assignment.name);
+		else vars.set(assignment.name, value);
+	}
+}
+
 function substitutionsPrint(raw: string, scan: Scan): Hit | undefined {
 	for (const script of substitutionScripts(raw)) {
 		const hit = shellPrints(script, { ...scan, isolated: false, depth: scan.depth + 1 });
@@ -365,13 +477,15 @@ function commandPrints(pipeline: ShellPipeline, i: number, scan: Scan): Hit | un
 		const hit = substitutionsPrint(raw, scan);
 		if (hit) return hit;
 	}
+	const shape = cliShape(w);
+	if (shape && !cliExempt(pipeline, i, shape, scan)) return { kind: "cli", name: shape.name };
 	for (const redirect of command.redirects) {
 		if (redirect.op !== "<" && redirect.op !== "<>") continue;
-		const hit = fileHit(candidateName(redirect.target, scan.cwd));
+		const hit = fileHit(candidateName(redirect.target, scan.cwd, scan.vars));
 		if (hit) return hit;
 	}
 	if (w.length > 1 && !w[0].quoted && (w[0].text === "." || w[0].text === "source")) {
-		const name = candidateName(w[1], scan.cwd);
+		const name = candidateName(w[1], scan.cwd, scan.vars);
 		if (name !== undefined) return isolated && quietStdout(command) ? undefined : { kind: "file", name };
 	}
 	const runner = w.findIndex((word) => wordIs(word, SHELLS));
@@ -411,12 +525,13 @@ function commandPrints(pipeline: ShellPipeline, i: number, scan: Scan): Hit | un
 		else if (!heredoc.quoted) hit = substitutionsPrint(heredoc.body, scan);
 		if (hit) return hit;
 	}
-	return readerPrints(w, scan.cwd);
+	return readerPrints(w, scan);
 }
 
 // Rule 9: a credentials word printed by the nearest reader before it, outside that reader's pattern/program; sed and
 // awk programs are also scanned for file names they read themselves (`getline < ".env"`, `r .env`).
-function readerPrints(w: ShellWord[], cwd: string): Hit | undefined {
+function readerPrints(w: ShellWord[], scan: Scan): Hit | undefined {
+	const { cwd } = scan;
 	let reader = -1;
 	let exempt = new Set<number>();
 	for (let j = 0; j < w.length; j++) {
@@ -436,7 +551,7 @@ function readerPrints(w: ShellWord[], cwd: string): Hit | undefined {
 			continue;
 		}
 		if (reader < 0 || exempt.has(j)) continue;
-		const hit = fileHit(candidateName(w[j], cwd));
+		const hit = fileHit(candidateName(w[j], cwd, scan.vars));
 		if (hit) return hit;
 	}
 	return undefined;
@@ -449,6 +564,7 @@ function shellPrints(text: string, scan: Scan): Hit | undefined {
 		for (let i = 0; i < pipeline.length; i++) {
 			const hit = commandPrints(pipeline, i, scan);
 			if (hit) return hit;
+			recordAssignments(pipeline[i], scan.vars);
 		}
 	}
 	return undefined;
@@ -559,7 +675,7 @@ function codePrints(code: string, language: "py" | "js", scan: Scan): Hit | unde
 			if (hit) return hit;
 		}
 		if (!/\s/.test(literal.text)) {
-			const name = candidateName({ text: literal.text, raw: literal.text, quoted: true }, scan.cwd);
+			const name = candidateName({ text: literal.text, raw: literal.text, quoted: true }, scan.cwd, scan.vars);
 			if (name === undefined) continue;
 			const lineStart = code.lastIndexOf("\n", literal.start - 1) + 1;
 			const lineEnd = code.indexOf("\n", literal.end);
@@ -577,31 +693,39 @@ function codePrints(code: string, language: "py" | "js", scan: Scan): Hit | unde
 	return undefined;
 }
 
-function refusal(tool: string, name: string) {
-	return {
-		block: true,
-		reason:
-			`Flow credentials guard: this ${tool} call would print a credentials file (${name}). ` +
-			"Cite its path instead; take key names from a committed example file or from the user. " +
-			"Loading it stays allowed: a program's own loader (--env-file), or ( set -a; . <file> >/dev/null 2>&1; set +a; exec <command> ).",
-	};
+const LOADER = "a program's own loader (--env-file), or ( set -a; . <file> >/dev/null 2>&1; set +a; exec <command> ).";
+
+function refusal(tool: string, hit: Hit) {
+	const refused =
+		`Flow credentials guard refused this ${tool} call before it ran: nothing in it executed, ` +
+		"so report it as refused, never as a result.";
+	const reason =
+		hit.kind === "file"
+			? `${refused} It would print a credentials file (${hit.name}). ` +
+				"Cite its path instead; take key names from a committed example file or from the user. " +
+				`Loading it stays allowed: ${LOADER}`
+			: `${refused} It would show a stored credential (${hit.name}). ` +
+				"Check a setting without printing it: run the command with HOME set to a scratch directory, or count matches " +
+				`with <command> | grep -c <pattern>. Loading a credential stays allowed: ${LOADER}`;
+	return { block: true, reason };
 }
 
 export default function (pi: ExtensionAPI) {
 	pi.on("tool_call", async (event, ctx) => {
 		const input = event.input as ToolInput;
 		const cwd = typeof ctx?.cwd === "string" ? ctx.cwd : process.cwd();
-		let hit: string | undefined;
+		let hit: Hit | undefined;
 
 		if (event.toolName === "read" && typeof input.path === "string") {
-			hit = namedCredentialsFile(cwd, input.path);
+			hit = fileHit(namedCredentialsFile(cwd, input.path));
 		} else if (event.toolName === "grep" && typeof input.path === "string") {
-			hit = grepCredentialsFile(cwd, input.path);
+			hit = fileHit(grepCredentialsFile(cwd, input.path));
 		} else if (event.toolName === "bash" && typeof input.command === "string") {
 			const shellCwd = typeof input.cwd === "string" ? resolve(cwd, expandToolPath(input.cwd)) : cwd;
-			hit = shellPrints(input.command, { cwd: shellCwd, isolated: false, depth: 0 })?.name;
+			hit = shellPrints(input.command, { cwd: shellCwd, isolated: false, depth: 0, vars: new Map() });
 		} else if (event.toolName === "eval" && typeof input.code === "string") {
-			hit = codePrints(input.code, input.language === "js" ? "js" : "py", { cwd, isolated: false, depth: 0 })?.name;
+			const language = input.language === "js" ? "js" : "py";
+			hit = codePrints(input.code, language, { cwd, isolated: false, depth: 0, vars: new Map() });
 		}
 
 		if (hit !== undefined) return refusal(event.toolName, hit);

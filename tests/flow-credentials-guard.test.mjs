@@ -163,6 +163,20 @@ const bashRefused = [
 	"grep -q '^TOKEN=' .env && echo present",
 	"grep -l TOKEN .env.local",
 	"rg --count KEY .env",
+	// Item 5: CLIs that print a stored credential, and readers of a same-text variable.
+	"claude mcp get context7 2>&1 | head -12",
+	"gh auth token",
+	"env",
+	"printenv",
+	"env | sort",
+	"timeout 10 claude mcp get context7",
+	"HOME=/tmp/scratch env",
+	"bash -c 'printenv'",
+	"ssh host env",
+	`A=~/.omp/profiles/anthropic/agent/mcp.json\nclaude mcp add-json --scope user context7 "$(jq -c '.mcpServers.context7 + {type:"stdio"}' "$A")" 2>&1 | head -1`,
+	`for p in anthropic x; do f=~/.omp/profiles/$p/agent/mcp.json; jq --indent 1 '.mcpServers.x = 1' "$f" > "$f.t"; done`,
+	`A=~/.omp/profiles/anthropic/agent/mcp.json; jq . "$A"`,
+	`export F=.env; cat "$F"`,
 ];
 for (const command of bashRefused) await refused("bash", { command });
 
@@ -232,6 +246,18 @@ const bashAllowed = [
 	'git commit -m "docs: never print .mcp.json"',
 	"cat > notes.txt <<'EOF'\nthe credentials guard refused cat .env\nEOF",
 	"echo 'Decision (a): every quiet grep -q on backup/.env stays refused, counting ones too.' > /tmp/x/amend.md",
+	// Item 5 exemptions: a count, a scratch HOME, stdout to /dev/null, a command after env.
+	"claude mcp get context7 | grep -c ctx7sk",
+	"HOME=$(mktemp -d) claude mcp get silverbullet",
+	"HOME=$T/home claude mcp get silverbullet 2>&1 | head",
+	"export HOME=/tmp/h; gh auth token",
+	"claude mcp get silverbullet >/dev/null 2>&1 && echo present",
+	"env | grep -c GH_TOKEN",
+	"env FOO=1 make test",
+	"printenv HOME",
+	"gh auth status",
+	"A=notes.txt; cat \"$A\"",
+	"A=.env; A=notes.txt; cat \"$A\"",
 ];
 for (const command of bashAllowed) await allowed("bash", { command });
 
@@ -255,6 +281,7 @@ const evalRefused = [
 	"print(open(os.path.expanduser('~/.aws/credentials')).read())",
 	"text = Path('.env').read_text()",
 	'x = "unterminated\nprint(open(".env").read())',
+	"sh('printenv')",
 ];
 for (const code of evalRefused) await refused("eval", { language: "py", code });
 
@@ -298,6 +325,12 @@ assert.match(result.reason, /--env-file/);
 assert.match(result.reason, /set -a; \. <file> >\/dev\/null 2>&1; set \+a/);
 result = await refused("read", { path: "~/.config/opencode/service.json" });
 assert.match(result.reason, /\bread\b.*\(service\.json\)/);
+result = await refused("bash", { command: "cat .env" });
+assert.match(result.reason, /refused this bash call before it ran: nothing in it executed/);
+result = await refused("bash", { command: "gh auth token" });
+assert.match(result.reason, /\(gh auth token\)/);
+assert.match(result.reason, /HOME set to a scratch directory/);
+assert.match(result.reason, /grep -c/);
 
 // Headless sessions (subagents) are refused the same way; the guard never asks.
 for (const hasUI of [false, true]) {

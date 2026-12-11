@@ -59,7 +59,10 @@
 		{ "command": "test -f .env && echo yes", "refuse": false },
 		{ "command": "cat README.md", "refuse": false },
 		{ "command": "jq -r .key data.json", "refuse": false },
-		{ "command": "ssh host 'git log -1 | head -1; ls -la app/.env'", "refuse": false }
+		{ "command": "ssh host 'git log -1 | head -1; ls -la app/.env'", "refuse": false },
+		{ "command": "claude mcp get context7", "refuse": true, "name": "claude mcp get" },
+		{ "command": "env | sort", "refuse": true, "name": "env" },
+		{ "command": "printenv HOME", "refuse": false }
 	],
 	"scenarios": [
 		{
