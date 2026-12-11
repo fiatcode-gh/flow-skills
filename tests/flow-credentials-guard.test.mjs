@@ -403,6 +403,20 @@ const evalRefused = [
 	"msg = 'see:\\ncat .env'\nos.system(msg)",
 	"x = 'foo; cat .env'",
 	"s = '''x\ncat .env'''\nos.system(s)",
+	"s = 'jq -r .key data.json'\nsh(s)",
+	// Code that runs a command is judged by the text scan whole; a literal that is an operand or sits on a line that
+	// reads a file is not prose.
+	'entry = "- [/] fold the open backlog items: credentials guard false refusals"\njson.dump({"e": entry}, open(p, "w"))\nsh("git status --short")',
+	...["podman exec {c}", "stdbuf", "ionice", "busybox", "uv run"].map(
+		(prefix) => `cmd = f"${prefix} cat /srv/.env"\nsubprocess.run(cmd, shell=True)`,
+	),
+	'subprocess.run(["bash", "-lc", "uv run cat .env"])',
+	"os.system('cat ' + ' .env')",
+	"subprocess.run('cat %s' % ' .env', shell=True)",
+	'os.system("cat {}".format(" .env"))',
+	'os.system("cat " ".env x")',
+	"print(open('.env '.strip()).read())",
+	"print(open(' .env'[1:]).read())",
 ];
 for (const code of evalRefused) await refused("eval", { language: "py", code });
 
@@ -414,14 +428,22 @@ const evalAllowed = [
 	'r = await d.commit("feat(opencode): add the flow-guard plugin", ["- opencode/plugins/flow-guard refuses read, grep and shell calls that would print a credentials file."])',
 	'entry = "- [/] fold the open backlog items: credentials guard false refusals"\njson.dump({"e": entry}, open(p, "w"))',
 	"msg = '''\nThe guard refused cat .env.\n'''\nprint(msg)",
-	"s = 'jq -r .key data.json'\nsh(s)",
 	// A comment, and prose that runs no command, are not reads.
 	"# cat .env\nprint(1)",
+	"# open('.env')\nprint(1)",
 	"msg = 'The guard refused cat .env.'\nprint(msg)",
 ];
 for (const code of evalAllowed) await allowed("eval", { language: "py", code });
 
-for (const code of ["await $`cat .env`", "const t = await Bun.file('.env').text()", "sh(`cat ${dir}/.env`)"]) {
+for (const code of [
+	"await $`cat .env`",
+	"const t = await Bun.file('.env').text()",
+	"sh(`cat ${dir}/.env`)",
+	'const cmd = "podman exec app cat /srv/.env"; execSync(cmd)',
+	"console.log(require('fs').readFileSync(' .env'.trim(), 'utf8'))",
+	"console.log(await Bun.file(' .env'.trim()).text())",
+	"execSync('cat ' + ' .env')",
+]) {
 	await refused("eval", { language: "js", code });
 }
 for (const code of [

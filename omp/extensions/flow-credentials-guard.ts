@@ -1042,11 +1042,32 @@ function shellPrints(text: string, scan: Scan): Hit | undefined {
 }
 
 // eval: code is judged by its string literals and comments. `start`/`end` cover the whole literal, quotes included.
-type Literal = Span & { text: string; shellExec: boolean };
+// `holdsCode`: a template literal with `${…}` or a Python f-string with `{…}`, whose expressions are code.
+type Literal = Span & { text: string; shellExec: boolean; holdsCode: boolean };
 
 const SHELL_EXEC_CALL =
 	/(?:^|[^\w$])(?:sh|system|popen|getoutput|getstatusoutput|check_output|check_call|call|run|Popen|exec|execSync|spawnSync|execFileSync|spawn)\($/;
 const SHELL_TAG = /(?:\$|(?:^|[^\w$])sh)$/;
+// Code that runs a command, or reaches one by a name it builds, outside literals and comments.
+const RUN_NAMES =
+	/(?:^|[^\w$])(?:sh|bash|zsh|system|popen\w*|Popen|getoutput|getstatusoutput|check_output|check_call|call|run|exec\w*|spawn\w*|posix_spawn\w*|fork\w*|startfile|create_subprocess_\w+|eval|Function|Command|getattr|globals|vars|__import__|import_module|__builtins__|__dict__|\$)(?![\w$])/;
+// Modules that run commands, named anywhere in the code.
+const RUN_MODULES = /\b(?:subprocess|child_process|pty|multiprocessing|ctypes|importlib)\b/;
+// What may stand right before and right after a standalone value, past spaces and tabs: an assignment, a call or a
+// container around it, a statement end, a comment, a line end or the code's end.
+const VALUE_BEFORE = "=(,[{:;\n";
+const VALUE_AFTER = ",)]};:\n#";
+
+// Whether the literal at [start, end) is a standalone value: no operator, method, subscript or other literal touches it.
+function standaloneValue(code: string, start: number, end: number): boolean {
+	let before = start - 1;
+	while (before >= 0 && (code[before] === " " || code[before] === "\t")) before--;
+	let after = end;
+	while (after < code.length && (code[after] === " " || code[after] === "\t")) after++;
+	const opens = before < 0 || VALUE_BEFORE.includes(code[before]);
+	const closes = after >= code.length || VALUE_AFTER.includes(code[after]) || code.startsWith("//", after);
+	return opens && closes;
+}
 const PY_PREFIX = /^[rRbBuUfF]$/;
 const IDENTIFIER_CHAR = /[\w$]/;
 // The five escapes a non-raw `'`/`"` literal resolves; any other escape keeps both characters.
@@ -1129,29 +1150,56 @@ function codeLiterals(code: string, language: "py" | "js"): { literals: Literal[
 			start,
 			end: close + delimiter.length,
 			shellExec: SHELL_EXEC_CALL.test(head.replace(/[ \t]+$/, "")) || (template && SHELL_TAG.test(head)),
+			holdsCode: template ? body.includes("${") : /[fF]/.test(code.slice(start, i)) && body.includes("{"),
 		});
 		i = close + delimiter.length;
 	}
 	return { literals, comments };
 }
 
-// Interpreter or eval code. A credentials name is cleared only inside a comment, a prose literal that runs no
-// command, or a shell string judged clean in full; a path literal read by the code on its line is a hit. Every other
-// name, in code outside literals included, goes to the text scan, and so does code the tokenizer cannot read.
+// `code` with every span (in order, disjoint) blanked to spaces, newlines kept, offsets unchanged.
+function blanked(code: string, spans: Span[]): string {
+	let out = "";
+	let at = 0;
+	for (const span of [...spans].sort((a, b) => a.start - b.start)) {
+		out += code.slice(at, span.start) + code.slice(span.start, span.end).replace(/[^\n]/g, " ");
+		at = span.end;
+	}
+	return out + code.slice(at);
+}
+
+// Interpreter or eval code. Code that runs a command (a run call, a module that runs commands, a name built at run
+// time) or that the tokenizer cannot read is judged by the text scan whole. Otherwise a credentials name is cleared
+// only inside a comment, or inside a literal with a space that is a standalone value on lines with no read call
+// (not an operand of `+`, `%`, a method, a subscript or another literal); a command literal is also judged as shell.
+// A path literal read by the code on its line is a hit.
 function codePrints(code: string, language: "py" | "js", scan: Scan): Hit | undefined {
 	const tokens = scan.depth > MAX_DEPTH ? undefined : codeLiterals(code, language);
-	if (tokens === undefined) return fileHit(legacyPrintedFile(code, scan.cwd, false));
+	if (tokens === undefined) {
+		scan.generation.runs = true;
+		return fileHit(legacyPrintedFile(code, scan.cwd, false));
+	}
+	const bare = blanked(code, [...tokens.literals.filter((literal) => !literal.holdsCode), ...tokens.comments]);
+	if (RUN_NAMES.test(bare) || RUN_MODULES.test(code)) scan.generation.runs = true;
 	const nested = (text: string, generation: Generation) =>
 		shellPrints(text, { ...scan, isolated: false, depth: scan.depth + 1, generation });
+	const lines = (literal: Literal) => {
+		const lineStart = bare.lastIndexOf("\n", literal.start - 1) + 1;
+		const lineEnd = bare.indexOf("\n", literal.end);
+		return bare.slice(lineStart, lineEnd === -1 ? bare.length : lineEnd);
+	};
 	const cleared: Span[] = [];
 	for (const literal of tokens.literals) {
-		if (literal.shellExec || (/\s/.test(literal.text) && literalRunsCommand(literal.text))) {
-			// A literal no run call takes is judged on its own: what it would generate marks nothing else.
-			const hit = nested(literal.text, literal.shellExec ? scan.generation : { runs: false, commands: [] });
+		if (literal.shellExec) {
+			const hit = nested(literal.text, scan.generation);
 			if (hit) return hit;
-			cleared.push(literal);
 		} else if (/\s/.test(literal.text)) {
-			cleared.push(literal);
+			// A literal no run call takes is judged on its own: what it would generate marks nothing else.
+			if (literalRunsCommand(literal.text)) {
+				const hit = nested(literal.text, { runs: false, commands: [] });
+				if (hit) return hit;
+			}
+			if (standaloneValue(code, literal.start, literal.end) && !READ_CALL.test(lines(literal))) cleared.push(literal);
 		} else {
 			const name = candidateName(literal.text, scan.cwd, scan.vars);
 			if (name === undefined) continue;
@@ -1165,6 +1213,7 @@ function codePrints(code: string, language: "py" | "js", scan: Scan): Hit | unde
 			}
 		}
 	}
+	if (scan.generation.runs) return fileHit(legacyPrintedFile(code, scan.cwd, false));
 	return fileHit(
 		legacyPrintedFile(code, scan.cwd, false, (offset) => inside(tokens.comments, offset) || inside(cleared, offset)),
 	);
