@@ -307,6 +307,22 @@ const bashRefused = [
 	// A heredoc written to a device, however the path is spelled.
 	"cat > //dev/stdout <<'EOF'\ncat .env\nEOF",
 	"cat > ../../../dev/stdout <<'EOF'\ncat .env\nEOF",
+	// A quoted or escaped builtin, git or option word, and a function defined with spaced parentheses, still end
+	// the clearances.
+	'cat ( ) { sh; }; echo "stdbuf cat .env" | cat',
+	'cat( ) { sh; }; echo "stdbuf cat .env" | cat',
+	'shopt -s expand_aliases\n\\alias cat=sh\necho "stdbuf cat .env" | cat',
+	'shopt -s expand_aliases\n"alias" cat=sh\necho "stdbuf cat .env" | cat',
+	'shopt -s expand_aliases\n"builtin" alias cat=sh\necho "stdbuf cat .env" | cat',
+	'shopt -s expand_aliases\ncommand "alias" cat=sh\necho "stdbuf cat .env" | cat',
+	'"hash" -p /bin/sh cat; echo "stdbuf cat .env" | cat',
+	'\\enable -f /tmp/x.so cat; echo "stdbuf cat .env" | cat',
+	'export "PATH=/tmp/x"; echo "stdbuf cat .env" | cat',
+	'"git" commit -m "stdbuf cat .env"; ionice $(git log -1 --format=%s)',
+	'\\git commit -m "stdbuf cat .env"; ionice $(git log -1 --format=%s)',
+	'"gh" issue create -b "stdbuf cat .env"; stdbuf $(gh issue view 1 --json body -q .body)',
+	'printf "-v" X "stdbuf cat .env"; ionice $X',
+	'printf \\-v X "stdbuf cat .env"; ionice $X',
 ];
 for (const command of bashRefused) await refused("bash", { command });
 
@@ -400,6 +416,7 @@ const bashAllowed = [
 	"HOME=$(mktemp -d --tmpdir=/tmp) gh auth token",
 	'git commit -m "fix: the guard refused stdbuf cat .env"',
 	"cat > notes.md <<'EOF'\nthe function cat() refused cat .env and PATH=/tmp alias x\nEOF",
+	'"git" commit -m "docs: never print .env"',
 ];
 for (const command of bashAllowed) await allowed("bash", { command });
 

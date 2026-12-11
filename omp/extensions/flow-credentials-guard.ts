@@ -722,7 +722,7 @@ function writesFile(command: ShellCommand): boolean {
 	const w = command.words.slice(commandStart(command));
 	const e = commandWord(w).index;
 	if (e < w.length && wordIs(w[e], { tee: true }) && w.slice(e + 1).some((word) => !isOption(word))) return true;
-	if (e < w.length && !w[e].quoted && savesText(w, e)) return true;
+	if (e < w.length && savesText(w, e)) return true;
 	return w.some(isInterpreter);
 }
 
@@ -730,31 +730,34 @@ function writesFile(command: ShellCommand): boolean {
 // notes, stash or merge message, a gh title or body.
 function savesText(w: ShellWord[], e: number): boolean {
 	const name = basename(w[e].text);
-	if (name === "printf") return w.slice(e + 1).some((word) => !word.quoted && word.text.startsWith("-v"));
+	if (name === "printf") return w.slice(e + 1).some((word) => word.text.startsWith("-v"));
 	return (name === "git" || name === "gh") && proseWords(w, e).length > 0;
 }
 
 // The standard system directories: a `PATH` made only of them reaches no program a default `PATH` cannot.
 const SYSTEM_DIRECTORIES = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];
+// The builtins that run the builtin named after them.
+const BUILTIN_WRAPPERS = names(["builtin", "command"]);
 
-// Whether the command redefines what a command name runs: a function definition, `alias`, `hash`, `enable -f`, or a
-// `PATH` assignment (a prefix, a plain assignment, or an argument of `export`, `declare`, `env` or another command)
-// unless it sets `PATH` to standard system directories only.
+// Whether the command redefines what a command name runs: a function definition (`name()`, `name ( )`, `function`),
+// `alias`, `hash`, `enable -f`, or a word that sets `PATH` (a prefix, a plain assignment, or an argument of `export`,
+// `declare`, `env` or another command) to anything but standard system directories. Builtin names and `PATH` words
+// are read on their unquoted text: quoting or escaping them does not stop bash running them.
 function redefinesCommand(command: ShellCommand): boolean {
 	for (const word of command.words) {
-		const assignment = assignmentOf(word);
-		if (assignment?.name !== "PATH") continue;
-		if (/^PATH\+=/.test(word.raw) || !assignment.value.split(":").every((dir) => SYSTEM_DIRECTORIES.includes(dir))) {
-			return true;
-		}
+		const path = /^PATH(\+?)=(.*)$/s.exec(word.text);
+		if (path && (path[1] === "+" || !path[2].split(":").every((dir) => SYSTEM_DIRECTORIES.includes(dir)))) return true;
 	}
 	const w = command.words.slice(commandStart(command));
 	if (w.length > 0 && !w[0].quoted && w[0].text === "function") return true;
-	if (w.slice(0, 2).some((word) => !word.quoted && word.text.includes("()"))) return true;
+	if (w.slice(0, 2).some((word) => !word.quoted && (word.text.includes("()") || word.raw.endsWith("(")))) return true;
 	const e = commandWord(w).index;
-	if (e >= w.length) return false;
-	if (wordIs(w[e], { alias: true, hash: true })) return true;
-	return wordIs(w[e], { enable: true }) && w.slice(e + 1).some((word) => /^-[a-z]*f/.test(word.text));
+	let k = e;
+	while (k < w.length && (Object.hasOwn(BUILTIN_WRAPPERS, basename(w[k].text)) || (k > e && isOption(w[k])))) k++;
+	if (k >= w.length) return false;
+	const name = basename(w[k].text);
+	if (name === "alias" || name === "hash") return true;
+	return name === "enable" && w.slice(k + 1).some((word) => /^-[a-z]*f/.test(word.text));
 }
 
 // Whether `pipeline[i]` can run text generated while it runs: it redefines a command name; it reads a pipe and is
