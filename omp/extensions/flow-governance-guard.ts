@@ -1059,7 +1059,7 @@ function summaryError(summary: string): string | undefined {
 }
 
 const APPROVAL_EFFECT: Record<GateKind, string> = {
-	contract: "clears this scope's later approvals and acceptance",
+	contract: "clears this scope's later approvals and acceptance unless the contract is unchanged",
 	plan: "clears this scope's acceptance",
 	implementation: "clears this scope's acceptance",
 };
@@ -1308,12 +1308,14 @@ export default function (pi: ExtensionAPI) {
 					const { scope: target, kind } = presented;
 					const scopeState = (state.scopes[target] ??= {});
 					const approvals = (scopeState.approvals ??= {});
+					// An unchanged contract digest invalidates nothing that was approved against it.
+					const previous = approvals.contract?.sha256;
 					approvals[kind] = {
 						path: rootRelativePath(root, presented.path),
 						sha256: presented.sha256,
 						approvedAt: new Date(stamp()).toISOString(),
 					};
-					if (kind === "contract") {
+					if (kind === "contract" && previous !== presented.sha256) {
 						if (!recordedSince(approvals.plan?.approvedAt, presented.presentedAt)) delete approvals.plan;
 						if (!recordedSince(approvals.implementation?.approvedAt, presented.presentedAt)) delete approvals.implementation;
 						if (!recordedSince(scopeState.acceptance?.recordedAt, presented.presentedAt)) delete scopeState.acceptance;

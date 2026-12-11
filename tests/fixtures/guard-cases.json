@@ -177,6 +177,17 @@
 			]
 		},
 		{
+			"name": "gate/contract-reapproval-unchanged-keeps",
+			"unborn": false,
+			"steps": [
+				{ "write": { ".flow/contracts/demo.md": "# Contract\nA\n", ".flow/plans/demo/PLAN.md": "# Plan\ntask\n" } },
+				{ "approve": [{ "kind": "contract", "path": ".flow/contracts/demo.md" }, { "kind": "plan", "path": ".flow/plans/demo/PLAN.md" }], "scope": "demo" },
+				{ "approve": [{ "kind": "contract", "path": ".flow/contracts/demo.md" }], "scope": "demo" },
+				{ "status": "demo", "expect": { "contract": "current", "plan": "current" } },
+				{ "dispatch": { "role": "executor", "brief": "Flow gate:\n- Scope: demo\n- Contract: .flow/contracts/demo.md\n- Plan: .flow/plans/demo/PLAN.md\n\nBuild it." }, "expect": "allow" }
+			]
+		},
+		{
 			"name": "gate/same-call-keeps-plan",
 			"unborn": false,
 			"steps": [

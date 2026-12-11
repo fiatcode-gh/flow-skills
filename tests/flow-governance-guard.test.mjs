@@ -96,6 +96,7 @@ try {
 		"the summary must lead the approval prompt: OMP's picker cuts later detail lines",
 	);
 	assert.match(approvalDetails.join("\n"), /\.flow\/contracts\/demo\.md/, "the approval prompt must name the artifact being approved");
+	assert.match(approvalDetails.join("\n"), /unless the contract is unchanged/, "the contract approval prompt must say an unchanged contract keeps later records");
 	for (const summary of ["Line one\nline two", "x".repeat(81)]) {
 		await assert.rejects(
 			callGate({ action: "present", scope: "demo", kind: "contract", path: ".flow/contracts/demo.md", summary }),
@@ -393,7 +394,7 @@ try {
 	const stateIn = (dir) => JSON.parse(readFileSync(join(dir, ".flow/runtime/gates.json"), "utf8"));
 	const writerIn = (scope, plan) => `# Implement\n\nFlow gate:\n- Scope: ${scope}\n- Contract: .flow/contracts/c.md\n- Plan: ${plan}`;
 
-	// Re-approving the contract drops the plan, implementation and acceptance records.
+	// Re-approving a changed contract drops the plan, implementation and acceptance records.
 	{
 		const { dir } = governedRepo();
 		await approveIn(dir, "cascade", "contract", ".flow/contracts/c.md");
@@ -402,6 +403,7 @@ try {
 		await gateIn(dir, { action: "accept", scope: "cascade", source: "test" });
 		assert.deepEqual(Object.keys(stateIn(dir).scopes.cascade.approvals).sort(), ["contract", "implementation", "plan"]);
 		assert.ok(stateIn(dir).scopes.cascade.acceptance, "precondition: acceptance recorded");
+		writeFileSync(join(dir, ".flow/contracts/c.md"), "# Contract\n\nChanged.\n");
 		await approveIn(dir, "cascade", "contract", ".flow/contracts/c.md");
 		const scopeState = stateIn(dir).scopes.cascade;
 		assert.deepEqual(Object.keys(scopeState.approvals), ["contract"], "contract re-approval must drop plan and implementation approvals");
@@ -409,6 +411,21 @@ try {
 		result = await dispatchIn(dir, { agent: "flow-plan-executor", task: writerIn("cascade", ".flow/plans/c/PLAN.md") });
 		assert.equal(result?.block, true, "a writer must be blocked after the cascade dropped its plan approval");
 		assert.match(result.reason, /no recorded plan approval/i);
+	}
+
+	// Re-approving an unchanged contract keeps them (item 8; 01a22a9b#727).
+	{
+		const { dir } = governedRepo();
+		await approveIn(dir, "keep", "contract", ".flow/contracts/c.md");
+		await approveIn(dir, "keep", "plan", ".flow/plans/c/PLAN.md");
+		await approveIn(dir, "keep", "implementation", ".flow/contracts/c.md");
+		await gateIn(dir, { action: "accept", scope: "keep", source: "test" });
+		await approveIn(dir, "keep", "contract", ".flow/contracts/c.md");
+		const kept = stateIn(dir).scopes.keep;
+		assert.deepEqual(Object.keys(kept.approvals).sort(), ["contract", "implementation", "plan"], "an unchanged contract re-approval must keep plan and implementation approvals");
+		assert.ok(kept.acceptance, "an unchanged contract re-approval must keep acceptance");
+		result = await dispatchIn(dir, { agent: "flow-plan-executor", task: writerIn("keep", ".flow/plans/c/PLAN.md") });
+		assert.equal(result, undefined, "the writer must still dispatch after an unchanged contract re-approval");
 	}
 
 	// A contract and its plan presented together, then approved in either order, both stay approved:
