@@ -7,6 +7,8 @@
  * against a current recorded approval or acceptance. State:
  * `.flow/runtime/gates.json`, written only by the `flow_gate` tool registered
  * here; the `tool_call` hook also blocks file-writing tools on `.flow/runtime/`.
+ * A `git push`, `gh pr create` or `gh pr merge` is refused before it runs when the
+ * repository it targets holds acceptances and none matches its current tree.
  */
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -29,11 +31,12 @@ import {
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { agentName } from "../lib/agent-name.ts";
 import { expandToolPath, nonFileUrlPath } from "../lib/tool-path.ts";
+import { assignmentOf, commandStart, parseShell } from "../lib/shell-words.ts";
 
 type ToolInput = Record<string, unknown>;
 type GateKind = "contract" | "plan" | "implementation";
@@ -491,6 +494,106 @@ function verifierGateError(root: string, scope: string): string | undefined {
 	const current = worktreeIdentity(root);
 	if (current.fingerprint !== acceptance.fingerprint) {
 		return `scope ${scope}: repository state changed after acceptance/closure (accepted at ${acceptance.head}, now at ${current.head}); ${ACCEPT_ORDER_HINT}`;
+	}
+	return undefined;
+}
+
+// Cheap screen: text naming neither tool skips every git call.
+const PUBLISH_TOOLS = /\b(?:git|gh)\b/;
+// Read only when the lexer cannot: the text test that stands in for the parsed walk.
+const PUBLISH_FALLBACK = /\bgit\b[^\n]*\bpush\b|\bgh\s+pr\s+(create|merge)\b/;
+
+type Publication = { cmd: string; dir: string | undefined };
+
+// `raw` with `~`, `$HOME`, `${HOME}` and same-text variables expanded, or undefined while an expansion remains.
+function expandDir(current: string | undefined, raw: string, vars: Map<string, string>): string | undefined {
+	if (current === undefined) return undefined;
+	const home = homedir();
+	const expanded = raw.replace(/^~(?=\/|$)/, home).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (whole, braced, bare) => {
+		const name = braced ?? bare;
+		return name === "HOME" ? home : (vars.get(name) ?? whole);
+	});
+	if (expanded.includes("$") || expanded.includes("`")) return undefined;
+	return resolve(current, expanded);
+}
+
+// Every publication the bash text would run, with the directory it runs in (undefined when the shell alone could say).
+function publicationTargets(command: string, start: string): Publication[] {
+	const pipelines = parseShell(command);
+	if (pipelines === undefined) {
+		const match = PUBLISH_FALLBACK.exec(command);
+		if (!match) return [];
+		return [{ cmd: match[1] ? `gh pr ${match[1]}` : "git push", dir: start }];
+	}
+	const found: Publication[] = [];
+	const vars = new Map<string, string>();
+	// One directory per subshell depth: entering copies the enclosing one, leaving drops it.
+	const dirs: (string | undefined)[] = [start];
+	for (const pipeline of pipelines) {
+		for (const cmd of pipeline) {
+			const depth = cmd.subshell;
+			while (dirs.length > depth + 1) dirs.pop();
+			while (dirs.length < depth + 1) dirs.push(dirs[dirs.length - 1]);
+			const at = commandStart(cmd);
+			if (at === cmd.words.length) {
+				for (const word of cmd.words) {
+					const assignment = assignmentOf(word);
+					if (!assignment) continue;
+					if (/\s/.test(assignment.value)) vars.delete(assignment.name);
+					else vars.set(assignment.name, assignment.value);
+				}
+				continue;
+			}
+			const w = cmd.words.slice(at).map((word) => word.text);
+			const name = basename(w[0]);
+			if (name === "cd" || name === "pushd") {
+				const target = w[1];
+				dirs[depth] = target === undefined ? homedir() : target === "-" ? undefined : expandDir(dirs[depth], target, vars);
+			} else if (name === "git") {
+				let dir = dirs[depth];
+				let i = 1;
+				let residual = false;
+				for (; i < w.length && w[i].startsWith("-"); i++) {
+					const option = w[i];
+					if (option === "-C") dir = i + 1 < w.length ? expandDir(dir, w[++i], vars) : undefined;
+					else if (option === "-c") i++;
+					else if (/^--(?:git-dir|work-tree)(?:=|$)/.test(option)) {
+						residual = true;
+						break;
+					}
+				}
+				if (!residual && w[i] === "push") found.push({ cmd: "git push", dir });
+			} else if (name === "gh" && w[1] === "pr" && (w[2] === "create" || w[2] === "merge")) {
+				if (!w.some((word) => word === "-R" || word === "--repo" || word.startsWith("--repo="))) {
+					found.push({ cmd: `gh pr ${w[2]}`, dir: dirs[depth] });
+				}
+			}
+		}
+	}
+	return found;
+}
+
+// The refusal for the first publication aimed at a repository whose recorded acceptances all miss its current tree.
+// A corrupt gate state throws: the caller fails closed.
+function publicationError(sessionCwd: string, input: ToolInput): string | undefined {
+	const command = input.command;
+	if (typeof command !== "string" || !PUBLISH_TOOLS.test(command)) return undefined;
+	const start = typeof input.cwd === "string" ? resolve(sessionCwd, expandToolPath(input.cwd)) : sessionCwd;
+	const fingerprints = new Map<string, string>();
+	for (const { cmd, dir } of publicationTargets(command, start)) {
+		if (dir === undefined) continue;
+		const root = tryRepoRoot(dir);
+		if (root === undefined) continue;
+		const accepted = Object.entries(readState(root).scopes).filter(([, scopeState]) => scopeState.acceptance);
+		if (accepted.length === 0) continue;
+		let fingerprint = fingerprints.get(root);
+		if (fingerprint === undefined) {
+			fingerprint = worktreeIdentity(root).fingerprint;
+			fingerprints.set(root, fingerprint);
+		}
+		if (accepted.some(([, scopeState]) => scopeState.acceptance?.fingerprint === fingerprint)) continue;
+		const scopes = accepted.map(([scope]) => scope).sort();
+		return `Flow governance guard refused this ${cmd} before it ran: no acceptance recorded in ${root} matches its current tree (stale: ${scopes.join(", ")}). Run the closure review, then flow_gate accept for the changed tree; or flow_gate clear a scope that is already integrated.`;
 	}
 	return undefined;
 }
@@ -1434,17 +1537,28 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("tool_call", async (event, ctx) => {
 		if (event.toolName === "bash") {
-			const cwd = (event.input as ToolInput).cwd;
-			if (typeof cwd !== "string") return;
-			try {
-				const absolute = resolve(ctx.cwd, expandToolPath(cwd));
-				const canonical = canonicalWritePath(absolute) ?? absolute;
-				const runtimeDirs = realRuntimeDirs(ctx.cwd);
-				if (hasRuntimeSegment(absolute) || hasRuntimeSegment(canonical) || runtimeDirs.some((dir) => isWithin(dir, canonical))) {
+			const input = event.input as ToolInput;
+			const cwd = input.cwd;
+			if (typeof cwd === "string") {
+				try {
+					const absolute = resolve(ctx.cwd, expandToolPath(cwd));
+					const canonical = canonicalWritePath(absolute) ?? absolute;
+					const runtimeDirs = realRuntimeDirs(ctx.cwd);
+					if (hasRuntimeSegment(absolute) || hasRuntimeSegment(canonical) || runtimeDirs.some((dir) => isWithin(dir, canonical))) {
+						return { block: true, reason: BASH_CWD_REASON };
+					}
+				} catch {
 					return { block: true, reason: BASH_CWD_REASON };
 				}
-			} catch {
-				return { block: true, reason: BASH_CWD_REASON };
+			}
+			try {
+				const reason = publicationError(ctx.cwd, input);
+				if (reason) return { block: true, reason };
+			} catch (error) {
+				return {
+					block: true,
+					reason: `Flow governance preflight failed closed: ${error instanceof Error ? error.message : String(error)}`,
+				};
 			}
 			return;
 		}

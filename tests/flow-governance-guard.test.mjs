@@ -1580,6 +1580,73 @@ try {
 		assert.doesNotMatch((await gateIn(dir, { action: "status", scope: "single" })).content[0].text, /Repository:/);
 	}
 
+	// A push or PR aimed at a repository whose every recorded acceptance is stale is refused before it runs.
+	const bashIn = (cwd, command, extra = {}) => toolCall({ toolName: "bash", input: { command, ...extra } }, { cwd, hasUI: true });
+	const pushAllowed = async (cwd, command, extra) => {
+		assert.equal(await bashIn(cwd, command, extra), undefined, `${command} in ${cwd} ${JSON.stringify(extra ?? {})} must pass`);
+	};
+	const pushRefused = async (cwd, command, extra) => {
+		const refusal = await bashIn(cwd, command, extra);
+		assert.equal(refusal?.block, true, `${command} in ${cwd} ${JSON.stringify(extra ?? {})} must be refused`);
+		return refusal.reason;
+	};
+	{
+		const { dir: bare } = caseRepo();
+		await pushAllowed(bare, "git push");
+
+		const { dir } = caseRepo();
+		const { dir: other } = caseRepo();
+		await gateIn(dir, { action: "accept", scope: "pub-a", source: "test" });
+		for (const command of ["git push", "gh pr create --fill", "gh pr merge 5 --squash"]) await pushAllowed(dir, command);
+
+		writeFileSync(join(dir, "app.txt"), "changed\n");
+		const reason = await pushRefused(dir, "git push origin HEAD");
+		assert.match(reason, /refused this git push before it ran/);
+		assert.match(reason, /stale: pub-a/);
+		assert.match(reason, /flow_gate accept/);
+		assert.match(await pushRefused(dir, "gh pr create --fill"), /gh pr create/);
+		assert.match(await pushRefused(dir, "gh pr merge 5 --squash"), /gh pr merge/);
+		await pushRefused(dir, "FOO=1 git push");
+		await pushRefused(dir, "git -c core.x=y push");
+		await pushRefused(root, `cd ${dir} && git push`);
+		await pushRefused(root, `git -C ${dir} push`);
+		await pushRefused(root, "git push", { cwd: dir });
+		await pushRefused(dir, 'git push "unterminated');
+		await pushRefused(dir, `(cd ${other}; git push)\ngit push`);
+		await pushAllowed(dir, `cd ${other} && git push`);
+		await pushAllowed(dir, "gh pr create -R owner/repo --fill");
+		for (const command of ["echo git push", 'git commit -m "then git push"', "git log --grep push"]) await pushAllowed(dir, command);
+
+		await gateIn(dir, { action: "clear", scope: "pub-a" });
+		await pushAllowed(dir, "git push");
+	}
+	{
+		const { dir } = caseRepo();
+		await gateIn(dir, { action: "accept", scope: "pub-b2", source: "test" });
+		await gateIn(dir, { action: "accept", scope: "pub-b1", source: "test" });
+		writeFileSync(join(dir, "app.txt"), "changed\n");
+		assert.match(await pushRefused(dir, "git push"), /stale: pub-b1, pub-b2/, "every accepted scope is named, sorted");
+		await gateIn(dir, { action: "accept", scope: "pub-b2", source: "test" });
+		await pushAllowed(dir, "git push");
+	}
+	{
+		const { dir } = caseRepo();
+		mkdirSync(join(dir, ".flow/runtime"), { recursive: true });
+		writeFileSync(join(dir, ".flow/runtime/gates.json"), "{");
+		assert.match(await pushRefused(dir, "git push"), /failed closed/);
+	}
+	{
+		const { dir: main, run } = caseRepo();
+		const wtParent = mkdtempSync(join(tmpdir(), "flow-governance-pubwt-"));
+		caseRepos.push(wtParent);
+		const wt = join(wtParent, "wt");
+		run("worktree", "add", "-q", "-b", "pub-wt", wt);
+		await gateIn(wt, { action: "accept", scope: "pub-wt", source: "test" });
+		writeFileSync(join(wt, "app.txt"), "changed\n");
+		await pushRefused(wt, "git push");
+		await pushAllowed(main, "git push");
+	}
+
 	const savedCeiling = process.env.GIT_CEILING_DIRECTORIES;
 	try {
 		process.env.GIT_CEILING_DIRECTORIES = tmpdir();
@@ -1590,6 +1657,7 @@ try {
 
 		const nonGitCtx = { cwd: nonGit, hasUI: true };
 		const callNonGitTask = (input) => toolCall({ toolName: "task", input }, nonGitCtx);
+		await pushAllowed(nonGit, "git push");
 
 		result = await callNonGitTask({ agent: "scout", task: "Find the entry point." });
 		assert.equal(result, undefined, "ungated agent must pass outside git without touching git");
