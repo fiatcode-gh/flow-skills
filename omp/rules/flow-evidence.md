@@ -35,7 +35,7 @@ No material completion/correctness claim without fresh evidence appropriate to t
   - classify earlier device/manual/external evidence by its owned dependency surface;
   - rerun only affected evidence;
   - explicitly justify reuse of unaffected capsules.
-- A docs-only or test-only edit after an acceptance or closure review, before or after `accept`, needs no new closure review. Write why the edit cannot affect the reviewed behavior, rerun the proof the edit touches, show that reason in chat as the receipt, then record `accept`. Example: a README typo fix → reason and `accept`; a one-line production fix → closure review first.
+- A docs-only or test-only edit after an acceptance or closure review that passed, before or after `accept`, needs no new closure review. Write why it cannot affect the reviewed behavior, rerun the proof it touches, show that reason in chat, then record `accept`. A docs-only fix for a CHANGES finding still gets a closure review, like a one-line production fix.
 - A test fixture captured after acceptance is a test-only edit.
 - A rebase or merge after acceptance counts by its diff against the accepted tree. Changes that came only from the base and sit outside the reviewed surface need only the written reason and a new `accept`. Any other production, asset or build difference needs a closure review. Example: a conflict resolution, or a base change to a reviewed file.
 - A fix after a downstream evidence failure is a production change after acceptance: it gets its own closure review, even when the closure ceiling (`flow-execution` section 7) was already reached.

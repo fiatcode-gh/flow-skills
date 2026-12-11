@@ -26,9 +26,9 @@ review_tmp=$(mktemp -d "${TMPDIR:-/tmp}/flow-review.XXXXXX")
 printf '%s\n' "$review_tmp"
 ```
 
-Put Flow-created packets, payloads, generated context and disposable worktrees beneath that root, for example `"$review_tmp/packet"`, `"$review_tmp/review.json"` and `"$review_tmp/worktree"`. Never invent fixed paths such as `/tmp/pr620`, `/tmp/review-pr`, or another predictable top-level `/tmp/<name>` directory. A native OMP/GitHub operation may own its own managed checkout path; do not relocate or delete tool-owned state merely to fit this convention.
+Put Flow-created packets, payloads, generated context and clones beneath that root, for example `"$review_tmp/packet"`, `"$review_tmp/review.json"` and `"$review_tmp/clone"`. A disposable worktree such as `"$review_tmp/worktree"` is for author feedback on the user's own PR only. Never invent fixed paths such as `/tmp/pr620`, `/tmp/review-pr`, or another predictable top-level `/tmp/<name>` directory. A native OMP/GitHub operation may own its own managed checkout path; do not relocate or delete tool-owned state merely to fit this convention.
 
-If a registered Git worktree lives under `review_tmp`, remove it with `git worktree remove` before deleting the root. At round completion or safe abort, delete only the exact Flow-created root after its owned worktrees are gone:
+In author feedback, if a registered Git worktree lives under `review_tmp`, remove it with `git worktree remove` before deleting the root. At round completion or safe abort, delete only the exact Flow-created root after its owned worktrees are gone:
 
 ```bash
 rm -rf -- "${review_tmp:?review_tmp not set}"
