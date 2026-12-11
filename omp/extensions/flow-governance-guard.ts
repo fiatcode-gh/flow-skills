@@ -66,6 +66,7 @@ type GateState = {
 type Presentation = {
 	scope: string;
 	kind: GateKind;
+	root: string;
 	path: string;
 	displayPath: string;
 	sha256: string;
@@ -170,6 +171,44 @@ function git(cwd: string, args: string[]): string {
 
 function repoRoot(cwd: string): string {
 	return realpathSync(git(cwd, ["rev-parse", "--show-toplevel"]));
+}
+
+// The repository holding `path`, read from its nearest existing directory, or undefined when git finds none there.
+function tryRepoRoot(path: string): string | undefined {
+	let dir = resolve(path);
+	while (!existsSync(dir) || !statSync(dir).isDirectory()) {
+		const parent = dirname(dir);
+		if (parent === dir) return undefined;
+		dir = parent;
+	}
+	try {
+		return repoRoot(dir);
+	} catch {
+		return undefined;
+	}
+}
+
+function noRepositoryError(dir: string): Error {
+	return new Error(
+		`Flow gates need a git repository, and ${dir} is not inside one. Name the repository: present the artifact by its absolute path inside a checkout's .flow/, pass repo=<a path inside the checkout> to accept, status or clear, or put absolute Contract and Plan paths in the Flow gate block.`,
+	);
+}
+
+// The one other worktree of `sessionRoot`'s repository whose gate state records `scope`. A corrupt state throws.
+function worktreeWithScope(sessionRoot: string, scope: string): string | undefined {
+	const found: string[] = [];
+	for (const line of git(sessionRoot, ["worktree", "list", "--porcelain"]).split("\n")) {
+		if (!line.startsWith("worktree ")) continue;
+		const path = line.slice("worktree ".length);
+		if (!existsSync(path)) continue;
+		const real = realpathSync(path);
+		if (real === sessionRoot) continue;
+		if (readState(real).scopes[scope]) found.push(real);
+	}
+	if (found.length > 1) {
+		throw new Error(`Flow gate scope ${scope} is recorded in more than one worktree (${found.join(", ")}); name one with repo=<path>.`);
+	}
+	return found[0];
 }
 
 function statePath(root: string): string {
@@ -439,34 +478,70 @@ function approvalError(root: string, scope: string, kind: GateKind, manifestPath
 
 const BLOCK_PLACEMENT = "the block may be in the task text or the shared context";
 
-function plannerGateError(root: string, manifest: GateManifest, isPresented: IsPresented): string | undefined {
-	if (!manifest.scope || !manifest.contract) {
-		return `flow-planner task must include Flow gate with Scope and Contract (${BLOCK_PLACEMENT})`;
-	}
-	return approvalError(root, manifest.scope, "contract", manifest.contract, isPresented);
-}
-
-function writerGateError(root: string, manifest: GateManifest, isPresented: IsPresented): string | undefined {
-	if (!manifest.scope || !manifest.contract || !manifest.plan) {
-		return `production writer task must include Flow gate with Scope, Contract, and Plan (${BLOCK_PLACEMENT})`;
-	}
-	const contractError = approvalError(root, manifest.scope, "contract", manifest.contract, isPresented);
+function writerGateError(root: string, scope: string, contract: string, plan: string, isPresented: IsPresented): string | undefined {
+	const contractError = approvalError(root, scope, "contract", contract, isPresented);
 	if (contractError) return contractError;
-	if (manifest.plan.toUpperCase() === "NONE") {
-		return approvalError(root, manifest.scope, "implementation", manifest.contract, isPresented);
-	}
-	return approvalError(root, manifest.scope, "plan", manifest.plan, isPresented);
+	if (plan.toUpperCase() === "NONE") return approvalError(root, scope, "implementation", contract, isPresented);
+	return approvalError(root, scope, "plan", plan, isPresented);
 }
 
-function verifierGateError(root: string, manifest: GateManifest): string | undefined {
-	if (!manifest.scope) return `flow-evidence-verifier task must include Flow gate with Scope (${BLOCK_PLACEMENT})`;
-	const acceptance = readState(root).scopes[manifest.scope]?.acceptance;
-	if (!acceptance) return `scope ${manifest.scope}: no acceptance/closure recorded for the current repository state; ${ACCEPT_ORDER_HINT}`;
+function verifierGateError(root: string, scope: string): string | undefined {
+	const acceptance = readState(root).scopes[scope]?.acceptance;
+	if (!acceptance) return `scope ${scope}: no acceptance/closure recorded for the current repository state; ${ACCEPT_ORDER_HINT}`;
 	const current = worktreeIdentity(root);
 	if (current.fingerprint !== acceptance.fingerprint) {
-		return `scope ${manifest.scope}: repository state changed after acceptance/closure (accepted at ${acceptance.head}, now at ${current.head}); ${ACCEPT_ORDER_HINT}`;
+		return `scope ${scope}: repository state changed after acceptance/closure (accepted at ${acceptance.head}, now at ${current.head}); ${ACCEPT_ORDER_HINT}`;
 	}
 	return undefined;
+}
+
+// The repository a Flow gate block reads: the one its absolute Contract and Plan paths sit in, else the session's.
+// Relative paths in the block resolve against it.
+function manifestRoot(manifest: GateManifest, sessionRoot: string | undefined): { root: string } | { error: string } {
+	let first: string | undefined;
+	for (const path of [manifest.contract, manifest.plan]) {
+		if (path === undefined || path.toUpperCase() === "NONE" || !isAbsolute(path)) continue;
+		const root = tryRepoRoot(dirname(path));
+		if (root === undefined) return { error: `Flow gate path ${path} is not inside a git repository` };
+		if (first === undefined) first = root;
+		else if (root !== first) return { error: `Flow gate block names artifacts in more than one repository (${first}, ${root})` };
+	}
+	if (first !== undefined) return { root: first };
+	if (sessionRoot !== undefined) return { root: sessionRoot };
+	return {
+		error: "Flow governance gate requires task dispatch from a git repository, or a Flow gate block with an absolute Contract or Plan path inside a checkout's .flow/",
+	};
+}
+
+type GateRole = "planner" | "writer" | "verifier";
+
+// Why a role's dispatch must not run, and the repository its check read (absent when the block is incomplete or
+// names no repository), or undefined when it may run.
+function roleGateError(
+	role: GateRole,
+	sessionRoot: string | undefined,
+	manifest: GateManifest,
+	isPresented: IsPresented,
+): { error: string; root?: string } | undefined {
+	const { scope, contract, plan } = manifest;
+	const at = (check: (root: string) => string | undefined) => {
+		const located = manifestRoot(manifest, sessionRoot);
+		if ("error" in located) return { error: located.error };
+		const error = check(located.root);
+		return error === undefined ? undefined : { error, root: located.root };
+	};
+	if (role === "planner") {
+		if (!scope || !contract) return { error: `flow-planner task must include Flow gate with Scope and Contract (${BLOCK_PLACEMENT})` };
+		return at((root) => approvalError(root, scope, "contract", contract, isPresented));
+	}
+	if (role === "writer") {
+		if (!scope || !contract || !plan) {
+			return { error: `production writer task must include Flow gate with Scope, Contract, and Plan (${BLOCK_PLACEMENT})` };
+		}
+		return at((root) => writerGateError(root, scope, contract, plan, isPresented));
+	}
+	if (!scope) return { error: `flow-evidence-verifier task must include Flow gate with Scope (${BLOCK_PLACEMENT})` };
+	return at((root) => verifierGateError(root, scope));
 }
 
 // `found` is the Flow gate block the agent reads, or undefined when it has none.
@@ -489,7 +564,10 @@ function requestsGatedRole(input: ToolInput): boolean {
 	);
 }
 
-function taskGateErrors(root: string, input: ToolInput, isPresented: IsPresented): string[] {
+// The repository this session last recorded `scope` in, when it differs from where a dispatch looked.
+type ScopeHome = (scope: string) => string | undefined;
+
+function taskGateErrors(sessionRoot: string | undefined, input: ToolInput, isPresented: IsPresented, scopeHome: ScopeHome): string[] {
 	const errors: string[] = [];
 	// The call's shared context reaches every child, so its block serves any task without one of its own.
 	// The whole block comes from one place; fields are never merged.
@@ -498,20 +576,17 @@ function taskGateErrors(root: string, input: ToolInput, isPresented: IsPresented
 		const agent = agentName(rawAgent);
 		const found = parseManifest(task) ?? shared;
 		const manifest = found ?? {};
-		if (agent === PLANNER) {
-			const error = plannerGateError(root, manifest, isPresented);
-			if (error) errors.push(`${label}: ${error}`);
-			return;
-		}
-		if (isWriter(agent, found)) {
-			const error = writerGateError(root, manifest, isPresented);
-			if (error) errors.push(`${label}: ${error}`);
-			return;
-		}
-		if (agent === VERIFIER) {
-			const error = verifierGateError(root, manifest);
-			if (error) errors.push(`${label}: ${error}`);
-		}
+		const role: GateRole | undefined =
+			agent === PLANNER ? "planner" : isWriter(agent, found) ? "writer" : agent === VERIFIER ? "verifier" : undefined;
+		if (role === undefined) return;
+		const failure = roleGateError(role, sessionRoot, manifest, isPresented);
+		if (!failure) return;
+		const home = failure.root !== undefined && manifest.scope ? scopeHome(manifest.scope) : undefined;
+		const hint =
+			home !== undefined && home !== failure.root
+				? `; this session recorded scope ${manifest.scope} in ${home}: put absolute Contract and Plan paths into that checkout in the Flow gate block`
+				: "";
+		errors.push(`${label}: ${failure.error}${hint}`);
 	};
 
 	check(input.agent, input.task, "task");
@@ -615,14 +690,9 @@ function parkedWriterError(cwd: string, sessionFile: string | undefined, id: str
 	const prompt = Array.isArray(init.systemPrompt) ? init.systemPrompt.join("\n") : init.systemPrompt;
 	const found = parseManifest(init.task) ?? parseManifest(prompt);
 	if (!isWriter(agentName(init.agent), found)) return undefined;
-	let root: string;
-	try {
-		root = repoRoot(cwd);
-	} catch {
-		return "Flow governance gate requires task dispatch from a git repository.";
-	}
-	const error = writerGateError(root, found ?? {}, isPresented);
-	if (!error) return undefined;
+	const failure = roleGateError("writer", tryRepoRoot(cwd), found ?? {}, isPresented);
+	if (!failure) return undefined;
+	const { error } = failure;
 	return (
 		`Flow governance preflight failed: parked writer ${id}: ${error}. ` +
 		"A message to a parked writer is checked like a dispatch: approve the current artifact first, or start a fresh writer."
@@ -996,10 +1066,12 @@ const APPROVAL_EFFECT: Record<GateKind, string> = {
 
 export default function (pi: ExtensionAPI) {
 	const presentations = new Map<string, Presentation>();
+	// Scopes this session approved in a repository other than its own checkout, and where.
+	const scopeRoots = new Map<string, string>();
 	const z = pi.zod;
 
 	// Each target's presentation, still unchanged, or the reason the whole approve must be refused.
-	const presentedTargets = (targets: GateTarget[]): { presented: Presentation[] } | { error: string } => {
+	const presentedTargets = (targets: GateTarget[]): { presented: Presentation[]; root: string } | { error: string } => {
 		const presented: Presentation[] = [];
 		const missing: string[] = [];
 		const changed: string[] = [];
@@ -1023,8 +1095,54 @@ export default function (pi: ExtensionAPI) {
 			return { error: `The presented Flow artifact changed before approval: ${changed.join(", ")}. Present the current revision again.` };
 		}
 		if (unreadable.length > 0) return { error: `The presented Flow artifact is no longer readable: ${unreadable.join(", ")}.` };
-		return { presented };
+		const roots = [...new Set(presented.map((entry) => entry.root))];
+		if (roots.length > 1) {
+			return {
+				error: `Flow gate approve covers artifacts in more than one repository (${roots.join(", ")}); approve each repository's artifacts in its own call.`,
+			};
+		}
+		return { presented, root: roots[0] };
 	};
+	// Where accept, status or clear acts: `repo` when given; else, per scope, the repository this session recorded it
+	// in, the session checkout when its state has it, the linked worktree that has it, or the session checkout.
+	const targetRoot = (input: ToolInput, scopes: string[], cwd: string, sessionRoot: string | undefined): string => {
+		const repo = getString(input, "repo");
+		if (repo !== undefined) {
+			const path = resolve(cwd, expandToolPath(repo));
+			const root = tryRepoRoot(path);
+			if (root === undefined) throw noRepositoryError(path);
+			return root;
+		}
+		const roots = new Set<string>();
+		let sessionState: GateState | undefined;
+		for (const scope of scopes) {
+			const remembered = scopeRoots.get(scope);
+			if (remembered !== undefined) {
+				roots.add(remembered);
+				continue;
+			}
+			if (sessionRoot === undefined) throw noRepositoryError(cwd);
+			sessionState ??= readState(sessionRoot);
+			roots.add(sessionState.scopes[scope] ? sessionRoot : (worktreeWithScope(sessionRoot, scope) ?? sessionRoot));
+		}
+		if (roots.size > 1) {
+			throw new Error(`Flow gate accept covers scopes in more than one repository (${[...roots].join(", ")}); accept each repository's scopes in its own call.`);
+		}
+		const [root] = roots;
+		return root;
+	};
+	// For a dispatch hint: the repository this session recorded `scope` in, else a linked worktree that records it.
+	const scopeHome =
+		(sessionRoot: string | undefined): ScopeHome =>
+		(scope) => {
+			const remembered = scopeRoots.get(scope);
+			if (remembered !== undefined || sessionRoot === undefined) return remembered;
+			try {
+				return worktreeWithScope(sessionRoot, scope);
+			} catch {
+				return undefined;
+			}
+		};
 	const targetList = (targets: GateTarget[]) => targets.map(({ scope, kind }) => `${kind} ${scope}`).join(", ");
 
 	pi.registerTool({
@@ -1038,9 +1156,20 @@ export default function (pi: ExtensionAPI) {
 			action: z.string().describe("present | approve | accept | status | clear"),
 			scope: z.string().describe("Stable Flow scope/slug/unit id. approve and accept also take several, separated by commas"),
 			kind: z.string().optional().describe("contract | plan | implementation for present. approve also takes several, separated by commas"),
-			path: z.string().optional().describe("Artifact path for present: .flow/contracts/<slug>.md or contracts/<slug>.md (relative to .flow/)"),
+			path: z
+				.string()
+				.optional()
+				.describe(
+					"Artifact path for present: .flow/contracts/<slug>.md or contracts/<slug>.md (relative to .flow/), or an absolute path inside any checkout's .flow/",
+				),
 			summary: z.string().optional().describe(`One line, at most ${SUMMARY_MAX_CHARS} characters, naming what the user approves; shown in the approval prompt`),
 			source: z.string().optional().describe("Acceptance/closure receipt identifier or concise source"),
+			repo: z
+				.string()
+				.optional()
+				.describe(
+					"Repository for accept, status or clear: any path inside the checkout that holds the scope. Default: the repository this session recorded the scope in, else the session checkout",
+				),
 		}),
 		approval: (raw) => {
 			const input = raw as ToolInput;
@@ -1080,8 +1209,14 @@ export default function (pi: ExtensionAPI) {
 			const action = gateAction(input);
 			if (action === "accept") {
 				const summary = getString(input, "summary");
+				const scopes = listParam(input, "scope");
+				const remembered = scopes.map((scope) => scopeRoots.get(scope));
+				const repository =
+					getString(input, "repo") ??
+					(scopes.length > 0 && remembered.every((root) => root !== undefined) ? [...new Set(remembered)].join(", ") : undefined);
 				return [
 					...(summary ? [field("Summary", summary)] : []),
+					...(repository ? [field("Repository", repository)] : []),
 					field("Source", getString(input, "source") ?? ""),
 					field("Effect", "stays current across commits of this tree; goes stale when the tree changes"),
 				];
@@ -1113,7 +1248,9 @@ export default function (pi: ExtensionAPI) {
 			if ((action === "present" || action === "status" || action === "clear") && scope.includes(",")) {
 				throw new Error(`Flow gate ${action} takes one scope.`);
 			}
-			const root = repoRoot(ctx.cwd);
+			const sessionRoot = tryRepoRoot(ctx.cwd);
+			// The suffix that names a target repository other than the session checkout; single-checkout output has none.
+			const elsewhere = (root: string) => (root === sessionRoot ? "" : ` in ${root}`);
 
 			if (action === "present") {
 				// A subagent's presentation would sit in the shared map until Main approves it as its own.
@@ -1124,9 +1261,31 @@ export default function (pi: ExtensionAPI) {
 				if (!kind || !path || !summary) throw new Error("Flow gate present requires kind, path, and summary");
 				const invalidSummary = summaryError(summary);
 				if (invalidSummary) throw new Error(invalidSummary);
+				let root: string;
+				if (isAbsolute(path)) {
+					const found = tryRepoRoot(dirname(path));
+					if (found === undefined) {
+						throw new Error(
+							`Flow gate artifacts must live below a git repository's .flow/: ${path} is not inside a git repository. ${noRepositoryError(dirname(path)).message}`,
+						);
+					}
+					root = found;
+				} else {
+					if (sessionRoot === undefined) throw noRepositoryError(ctx.cwd);
+					root = sessionRoot;
+				}
 				const identity = artifactIdentity(root, path, kind);
-				const displayPath = relative(root, identity.path);
-				const presented: Presentation = { scope, kind, path: identity.path, displayPath, sha256: identity.sha256, summary, presentedAt: stamp() };
+				const displayPath = root === sessionRoot ? relative(root, identity.path) : identity.path;
+				const presented: Presentation = {
+					scope,
+					kind,
+					root,
+					path: identity.path,
+					displayPath,
+					sha256: identity.sha256,
+					summary,
+					presentedAt: stamp(),
+				};
 				presentations.set(presentationKey(scope, kind), presented);
 				// Summary first: the transcript collapses a result to its first few lines.
 				return resultText(
@@ -1141,6 +1300,7 @@ export default function (pi: ExtensionAPI) {
 				if (!targets) throw new Error("Flow gate approve requires kind");
 				const checked = presentedTargets(targets);
 				if ("error" in checked) throw new Error(checked.error);
+				const { root } = checked;
 				// One state object, written once: a refused target above leaves nothing recorded.
 				const state = readState(root);
 				const records: Record<string, unknown> = {};
@@ -1163,6 +1323,10 @@ export default function (pi: ExtensionAPI) {
 				}
 				writeState(root, state);
 				for (const { scope: target, kind } of targets) presentations.delete(presentationKey(target, kind));
+				for (const { scope: target } of targets) {
+					if (root === sessionRoot) scopeRoots.delete(target);
+					else scopeRoots.set(target, root);
+				}
 				if (targets.length === 1) {
 					const [{ scope: target, kind }] = targets;
 					return resultText(`Approved Flow ${kind} revision for scope ${target}.`, records[`${kind} ${target}`] as Record<string, unknown>);
@@ -1176,6 +1340,7 @@ export default function (pi: ExtensionAPI) {
 				if (!source) throw new Error("Flow gate accept requires a source receipt identifier");
 				const scopes = listParam(input, "scope");
 				if (scopes.length === 0) throw new Error("Flow gate scope is required");
+				const root = targetRoot(input, scopes, ctx.cwd, sessionRoot);
 				// Exclude .flow/ before the first identity, or the first accept on a new checkout
 				// binds Flow's own state and the next verifier dispatch sees a change.
 				ensureFlowExcluded(root);
@@ -1191,25 +1356,29 @@ export default function (pi: ExtensionAPI) {
 				for (const target of scopes) (state.scopes[target] ??= {}).acceptance = { ...acceptance };
 				writeState(root, state);
 				return resultText(
-					`Recorded Flow acceptance/closure for ${scopes.length === 1 ? "scope" : "scopes"} ${scopes.join(", ")}: tree ${identity.tree} at ${identity.head}.`,
+					`Recorded Flow acceptance/closure for ${scopes.length === 1 ? "scope" : "scopes"} ${scopes.join(", ")}: tree ${identity.tree} at ${identity.head}${elsewhere(root)}.`,
 					acceptance as unknown as Record<string, unknown>,
 				);
 			}
 
 			if (action === "clear") {
 				if (!ctx.hasUI) throw new Error("Flow gate state is cleared by the interactive parent session");
+				const root = targetRoot(input, [scope], ctx.cwd, sessionRoot);
 				const state = readState(root);
 				delete state.scopes[scope];
 				writeState(root, state);
 				for (const kind of ["contract", "plan", "implementation"] as const) {
 					presentations.delete(presentationKey(scope, kind));
 				}
-				return resultText(`Cleared Flow gate state for scope ${scope}.`);
+				scopeRoots.delete(scope);
+				return resultText(`Cleared Flow gate state for scope ${scope}${elsewhere(root)}.`);
 			}
 
+			const root = targetRoot(input, [scope], ctx.cwd, sessionRoot);
 			const state = readState(root);
 			const scopeState = state.scopes[scope] ?? {};
 			const lines = [`Flow gate status`, `Scope: ${scope}`];
+			if (root !== sessionRoot) lines.push(`Repository: ${root}`);
 			for (const kind of ["contract", "plan", "implementation"] as const) {
 				const approval = scopeState.approvals?.[kind];
 				if (!approval) {
@@ -1302,17 +1471,14 @@ export default function (pi: ExtensionAPI) {
 		}
 		if (event.toolName !== "task") return;
 		if (!requestsGatedRole(event.input as ToolInput)) return;
-		let root: string;
+		const sessionRoot = tryRepoRoot(ctx.cwd);
 		try {
-			root = repoRoot(ctx.cwd);
-		} catch {
-			return {
-				block: true,
-				reason: "Flow governance gate requires task dispatch from a git repository.",
-			};
-		}
-		try {
-			const errors = taskGateErrors(root, event.input as ToolInput, (scope, kind) => presentations.has(presentationKey(scope, kind)));
+			const errors = taskGateErrors(
+				sessionRoot,
+				event.input as ToolInput,
+				(scope, kind) => presentations.has(presentationKey(scope, kind)),
+				scopeHome(sessionRoot),
+			);
 			if (errors.length > 0) {
 				return {
 					block: true,
