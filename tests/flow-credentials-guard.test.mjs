@@ -239,6 +239,37 @@ const bashRefused = [
 	'HOME="$(echo ~)" gh auth token',
 	"HOME=~/x gh auth token",
 	"HOME=$T/home claude mcp get silverbullet 2>&1 | head",
+	// Text that can run what it generates gets no clearance: a pipe or process substitution into a runner, a file
+	// written and then run, an expansion in a script, a heredoc written to a device; and a loader beside a printer.
+	"jq -rn '\"cat .env\"' | sh",
+	"jq -rn '\"grep -c KEY .env\"' | bash",
+	"yq -n '\"cat .env\"' | sh",
+	"jq -rn '\"cat .env\"' > >(sh)",
+	"jq -rn '\"cat .env\"' | xargs -I{} sh -c '{}'",
+	"jq -rn '\"cat .env\"' > r.sh; sh r.sh",
+	"{ cat > /dev/stdout <<'EOF'\ncat .env\nEOF\n} | sh",
+	"( cat > /dev/stdout <<'EOF'\ncat .env\nEOF\n) | sh",
+	"exec > >(sh)\ncat > /dev/stdout <<'EOF'\ncat .env\nEOF",
+	"cat >/proc/self/fd/1 <<'EOF'\ncat .env\nEOF",
+	"cat > r.sh <<'EOF'\ngrep -c KEY .env\nEOF\nbash r.sh",
+	"cat > r.sh <<'EOF'\ncat .env\nEOF\n. ./r.sh",
+	"cat > r.sh <<'EOF'\ncat .env\nEOF\n./r.sh",
+	"cat > p.py <<'EOF'\nprint(open('.env').read())\nEOF\nuv run python p.py",
+	"d=$(mktemp -d)\ncat > \"$d/check.sh\" <<'EOF'\ngrep -c API_KEY ~/app/.env\nEOF\nbash \"$d/check.sh\"",
+	"cat > p.awk <<'EOF'\nBEGIN { system(\"cat .env\") }\nEOF\nawk -f p.awk",
+	"echo 'stdbuf -o0 cat .env' > r.sh; sh r.sh",
+	"printf 'stdbuf cat .env\\n' > r.sh && bash r.sh",
+	"echo \"ionice cat .env\" | tee r.sh; sh r.sh",
+	"bash -c 'echo \"stdbuf cat .env\"' > r.sh; sh r.sh",
+	"bash -c \"$(jq -rn '\"cat .env\"')\"",
+	"bash <<< \"$(jq -rn '\"cat .env\"')\"",
+	"bash -c 'set -a; . ./.env >/dev/null 2>&1; set +a; cat /proc/self/environ'",
+	"bash -c 'set -a; . ./.env >/dev/null 2>&1; set +a; exec jq -n env'",
+	"bash -c 'set -a; . ./.env >/dev/null 2>&1; set +a; exec python3 -c \"import os; print(os.environ)\"'",
+	"bash -c 'set -a; . ./.env >/dev/null 2>&1; set +a; exec awk \"BEGIN{for(k in ENVIRON) print k, ENVIRON[k]}\"'",
+	"bash -c 'set -a; . ./.env >/dev/null 2>&1; exec 3>&1; BASH_XTRACEFD=3; set -x; :'",
+	"HOME=$(mktemp -d; echo ~) gh auth token",
+	"HOME=$(mktemp -d -p ~)/.. gh auth token",
 ];
 for (const command of bashRefused) await refused("bash", { command });
 
@@ -328,6 +359,8 @@ const bashAllowed = [
 	"cat > x.sh <<'EOF'\ncat .env\nEOF",
 	"bash -c 'set -a; . ./.env >/dev/null 2>&1; set +a; exec ./run'",
 	"ssh h 'git log -1 | head -1; ls -la app/.env'",
+	"echo x;#; cat .env",
+	"HOME=$(mktemp -d --tmpdir=/tmp) gh auth token",
 ];
 for (const command of bashAllowed) await allowed("bash", { command });
 

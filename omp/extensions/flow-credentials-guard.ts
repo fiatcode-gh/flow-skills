@@ -7,8 +7,9 @@
  * It is a backstop for the common shapes, not a sandbox (misses: docs/OMP-COMPATIBILITY.md).
  * `bash` text is read as shell words (omp/lib/shell-words.ts) and `eval` code by its string literals. A credentials
  * name is cleared only where that reading shows it is not printed or run (a search pattern, prose, a data heredoc
- * written to a file, the loader idiom, a comment, a nested script judged clean); every other mention is judged by the
- * old text scan, and text either reader cannot read goes to that scan whole. The guard also refuses the CLIs that
+ * written to a file, the loader idiom, a comment, a nested script judged clean), and only in text that can run nothing
+ * it generates; every other mention is judged by the old text scan, and text that can run what it generates, or that
+ * either reader cannot read, goes to that scan whole. The guard also refuses the CLIs that
  * show a stored credential: `claude mcp get`, `gh auth token`, bare `printenv` and bare `env`.
  */
 import { realpathSync } from "node:fs";
@@ -198,14 +199,19 @@ function legacyPrintedFile(
 }
 
 // `bash` text read as shell words. Each command is judged by what its words run; a credentials name in a word is
-// cleared only where the command shows it is not printed or run, and every name left uncleared goes to the text scan.
-type Scan = { cwd: string; isolated: boolean; depth: number; vars: Map<string, string> };
+// cleared only where the command shows it is not printed or run, and only where the text can run nothing it
+// generates; every name left uncleared goes to the text scan.
+// What the whole text can run that it generates, shared by every part of it and read once its walk ends: `runs` is
+// set by any part that feeds generated text to a runner or cannot be read; `commands` tallies each command's file
+// write and whether it is inert, for the written-then-run check.
+type Generation = { runs: boolean; commands: { writes: boolean; inert: boolean }[] };
+type Scan = { cwd: string; isolated: boolean; depth: number; vars: Map<string, string>; generation: Generation };
 type Hit = { kind: "file"; name: string } | { kind: "cli"; name: string };
 // Offsets into the judged text, `end` exclusive.
 type Span = { start: number; end: number };
-// One text judged on its own: its commands, whether printed text there may reach a command that runs it, and the
-// spans its commands cleared.
-type Unit = { pipelines: ShellPipeline[]; gated: boolean; cleared: Span[] };
+// One text judged on its own: its commands and the spans its commands cleared, which count only if the text can run
+// nothing it generates.
+type Unit = { pipelines: ShellPipeline[]; cleared: Span[] };
 type Runner = { kind: "shell" } | { kind: "code"; language: "py" | "js" };
 
 const names = (list: string[]): Record<string, true> => Object.fromEntries(list.map((name) => [name, true]));
@@ -228,10 +234,12 @@ const AWK_READERS = names(["awk", "gawk", "mawk", "nawk"]);
 const YQ_SUBCOMMANDS = names(["eval", "e", "eval-all", "ea"]);
 // A jq/yq program that loads a file is no clearance: the text scan judges it.
 const PROGRAM_LOADS = /\b(?:load\w*|import|include)\b/;
-// Commands a pipe may feed without running what they read.
-const PROSE_FILTERS = names([
-	...["head", "tail", "cat", "tac", "nl", "grep", "egrep", "fgrep", "rg", "sort", "uniq", "wc", "cut", "tr"],
-	...["column", "fold", "tee", "less", "more", "jq"],
+// Commands that never run what they read or a file they are given.
+const INERT_COMMANDS = names([
+	...["head", "tail", "cat", "tac", "nl", "grep", "egrep", "fgrep", "uniq", "wc", "cut", "tr", "column", "fold"],
+	...["tee", "jq", "echo", "printf", "mktemp", "mkdir", "ls", "test", "[", "true", "false", ":", "cd", "pwd"],
+	...["chmod", "touch", "rm", "cp", "mv", "ln", "stat", "date", "basename", "dirname", "realpath", "sleep"],
+	...["set", "export"],
 ]);
 // A statement in a literal starting with one of these (or a reader, shell or interpreter) is a command, not prose.
 const COMMAND_WORDS = names([
@@ -242,6 +250,9 @@ const COMMAND_WORDS = names([
 const LOADER_BREAKERS = names(
 	["echo", "printf", "env", "printenv", "export", "declare", "typeset", "readonly", "local", "set", "compgen"],
 );
+// A word that shows the environment: a read of `environ`, jq's `env`/`$ENV`, an interpreter's environment, xtrace.
+const ENV_DUMP =
+	/[Ee]nviron|ENVIRON|(?:^|[^\w.-])env(?![\w-])|\$ENV\b|%ENV\b|\bENV\[|process\.env|\bgetenv\b|\b(?:Bun|Deno)\.env\b|^BASH_XTRACEFD=/;
 const ECHOES = names(["echo", "printf"]);
 const GIT_MESSAGE_COMMANDS = names(["commit", "tag", "notes", "stash", "merge"]);
 const GH_MESSAGE_OPTIONS = ["--title", "-t", "--body", "-b", "--notes", "-n", "--subject", "--message", "-m"];
@@ -644,10 +655,13 @@ function cliExempt(pipeline: ShellPipeline, i: number, shape: { name: string; ho
 	return home !== undefined && scratchHome(home);
 }
 
+// `$(mktemp …)` with plain option, path and template arguments, and a plain path after it.
+const MKTEMP_HOME = /^\$\(\s*mktemp(?:\s+[\w.\/=+-]+)*\s*\)(?:\/[\w.+-]+)*\/?$/;
+
 // Whether `value` is shown not to be the user's home directory: a fresh `$(mktemp …)` directory, or a literal absolute
 // path that does not resolve to the home directory.
 function scratchHome(value: string): boolean {
-	if (/^\$\(\s*mktemp\b[^()$`]*\)(?:\/[^$`]*)?$/.test(value)) return true;
+	if (MKTEMP_HOME.test(value) && !value.includes("..")) return true;
 	if (!value.startsWith("/") || /[$`~]/.test(value)) return false;
 	const real = (path: string) => {
 		try {
@@ -669,21 +683,78 @@ function substitutionsPrint(raw: string, scan: Scan): Hit | undefined {
 
 const fileHit = (name: string | undefined): Hit | undefined => (name === undefined ? undefined : { kind: "file", name });
 
-// Whether printed unit text may reach a command that runs it: something other than a prose filter reads a pipe, or a
-// process substitution `>(…)` takes output.
-function unitGated(pipelines: ShellPipeline[]): boolean {
-	for (const pipeline of pipelines) {
-		for (const command of pipeline) {
-			if ([...command.words, ...command.redirects.map((r) => r.target)].some((word) => word.raw.includes(">("))) {
-				return true;
-			}
-			if (!command.piped) continue;
-			const w = command.words.slice(commandStart(command));
-			const e = commandWord(w).index;
-			if (e >= w.length || !wordIs(w[e], PROSE_FILTERS)) return true;
-		}
+// Whether raw shell text expands anything: a `$` or backtick outside single quotes.
+function expands(raw: string): boolean {
+	let double = false;
+	for (let i = 0; i < raw.length; i++) {
+		const c = raw[i];
+		if (c === "\\") i++;
+		else if (c === '"') double = !double;
+		else if (c === "'" && !double) {
+			const close = raw.indexOf("'", i + 1);
+			if (close < 0) return true;
+			i = close;
+		} else if (c === "$" || c === "`") return true;
 	}
 	return false;
+}
+
+// Whether a command never runs what it reads or a file it is given: no command word, or an unquoted inert name
+// without a path.
+function inertCommand(command: ShellCommand): boolean {
+	const w = command.words.slice(commandStart(command));
+	const e = commandWord(w).index;
+	return e >= w.length || (!w[e].quoted && !w[e].text.includes("/") && Object.hasOwn(INERT_COMMANDS, w[e].text));
+}
+
+// Whether a command writes a file: an output redirect to anything but /dev/null or another descriptor, a `tee` with
+// a file operand, or interpreter code.
+function writesFile(command: ShellCommand): boolean {
+	const output = command.redirects.some(
+		(r) =>
+			/^(?:>|>>|>\||&>|&>>|<>|>&)$/.test(r.op) && r.target.text !== "/dev/null" && !/^(?:\d+-?|-)$/.test(r.target.text),
+	);
+	if (output) return true;
+	const w = command.words.slice(commandStart(command));
+	const e = commandWord(w).index;
+	if (e < w.length && wordIs(w[e], { tee: true }) && w.slice(e + 1).some((word) => !isOption(word))) return true;
+	return w.some(isInterpreter);
+}
+
+// Whether `pipeline[i]` can run text generated while it runs: it reads a pipe and is not inert; a process
+// substitution; a bare `exec` with a redirect; a here-string into a command that runs its stdin; an expansion in a
+// word it runs as code (its command word, a `-c` script, an `ssh` remote command, `eval` arguments, interpreter
+// code) or in an unquoted heredoc fed to a runner.
+function commandGenerates(pipeline: ShellPipeline, i: number, depth: number): boolean {
+	const command = pipeline[i];
+	const w = command.words.slice(commandStart(command));
+	const e = commandWord(w).index;
+	if ([...command.words, ...command.redirects.map((r) => r.target)].some((word) => /[<>]\(/.test(word.raw))) return true;
+	if (command.piped && !inertCommand(command)) return true;
+	if (e >= w.length && w.some((word) => wordIs(word, { exec: true })) && command.redirects.length > 0) return true;
+	const stdin = stdinRunner(w, depth);
+	if (stdin && command.redirects.some((r) => r.op === "<<<")) return true;
+	const code: ShellWord[] = e < w.length ? [w[e]] : [];
+	const shell = w.findIndex((word) => wordIs(word, SHELLS));
+	const script = shell >= 0 ? shellArguments(w, shell).script : undefined;
+	if (script) code.push(script);
+	const ssh = w.findIndex((word) => wordIs(word, SSH));
+	if (ssh >= 0) code.push(...(sshRemote(w, ssh) ?? []));
+	if (e < w.length && wordIs(w[e], { eval: true })) code.push(...w.slice(e + 1));
+	const interpreter = w.findIndex(isInterpreter);
+	const option = interpreter >= 0 ? codeOption(w, interpreter) : -1;
+	if (option >= 0 && option + 1 < w.length) code.push(w[option + 1]);
+	if (code.some((word) => expands(word.raw))) return true;
+	return (
+		command.heredocs.some((heredoc) => !heredoc.quoted && /[$`]/.test(heredoc.body)) &&
+		heredocKind(pipeline, i, depth).kind !== "data"
+	);
+}
+
+// Whether the text writes a file and also runs another command that is not inert, which may run that file.
+function writtenThenRun(generation: Generation): boolean {
+	const { commands } = generation;
+	return commands.some((writer) => writer.writes && commands.some((other) => other !== writer && !other.inert));
 }
 
 // Whether a literal reads as a command rather than prose: text the lexer cannot read, a substitution, an input
@@ -716,8 +787,13 @@ function loaderContext(source: ShellCommand, unit: Unit): boolean {
 			if (command === source || (command.groups.at(-1) ?? 0) !== group) return true;
 			const w = command.words.slice(commandStart(command));
 			if (w.length > 0 && wordIs(w[0], { set: true })) {
-				return w.slice(1).every((word, j) => /^[-+]/.test(word.text) || (j > 0 && /^[-+]o$/.test(w[j].text)));
+				return w.slice(1).every((word, j) => {
+					if (w[j].text === "-o") return word.text !== "xtrace" && word.text !== "verbose";
+					return w[j].text === "+o" || /^\+/.test(word.text) || /^-[^xv]*$/.test(word.text);
+				});
 			}
+			const targets = command.redirects.map((r) => r.target);
+			if ([...command.words, ...targets].some((word) => ENV_DUMP.test(word.text))) return false;
 			const raws = [
 				...command.words.map((word) => word.raw),
 				...command.redirects.map((r) => r.target.raw),
@@ -729,8 +805,9 @@ function loaderContext(source: ShellCommand, unit: Unit): boolean {
 	);
 }
 
-// Whether `cat` on the last command of its pipeline writes its stdin (a heredoc) to a file.
-function catWritesFile(pipeline: ShellPipeline, i: number): boolean {
+// Whether `cat` on the last command of its pipeline writes its stdin (a heredoc) to a file, not a device or a
+// descriptor under /dev or /proc.
+function catWritesFile(pipeline: ShellPipeline, i: number, vars: Map<string, string>): boolean {
 	const command = pipeline[i];
 	const w = command.words.slice(commandStart(command));
 	if (i !== pipeline.length - 1 || w.length !== 1 || !wordIs(w[0], { cat: true })) return false;
@@ -739,7 +816,8 @@ function catWritesFile(pipeline: ShellPipeline, i: number): boolean {
 			(((r.op === ">" || r.op === ">>" || r.op === ">|") && (r.fd === "" || r.fd === "1")) ||
 				r.op === "&>" ||
 				r.op === "&>>") &&
-			!/\$\(|`|<\(|>\(/.test(r.target.raw),
+			!/\$\(|`|<\(|>\(/.test(r.target.raw) &&
+			!/^\/(?:dev|proc)\//.test(expandVars(r.target.text, vars)),
 	);
 }
 
@@ -817,7 +895,7 @@ function commandPrints(pipeline: ShellPipeline, i: number, scan: Scan, unit: Uni
 		if (script) {
 			const hit = nested(script.text, true) ?? operands.map(candidate).find((found) => found !== undefined);
 			if (hit) return hit;
-			if (runner === e && !unit.gated) clear(script);
+			if (runner === e) clear(script);
 		}
 	}
 
@@ -827,7 +905,7 @@ function commandPrints(pipeline: ShellPipeline, i: number, scan: Scan, unit: Uni
 		if (remote.length > 0) {
 			const hit = nested(joined(remote), true);
 			if (hit) return hit;
-			if (ssh === e && !unit.gated) for (const word of remote) clear(word);
+			if (ssh === e) for (const word of remote) clear(word);
 		}
 	}
 
@@ -835,7 +913,7 @@ function commandPrints(pipeline: ShellPipeline, i: number, scan: Scan, unit: Uni
 		const args = w.slice(e + 1);
 		const hit = nested(joined(args), false);
 		if (hit) return hit;
-		if (!unit.gated) for (const word of args) clear(word);
+		for (const word of args) clear(word);
 	}
 
 	const interpreter = w.findIndex(isInterpreter);
@@ -849,7 +927,7 @@ function commandPrints(pipeline: ShellPipeline, i: number, scan: Scan, unit: Uni
 					.map(candidate)
 					.find((found) => found !== undefined);
 			if (hit) return hit;
-			if (interpreter === e && !unit.gated) clear(w[option + 1]);
+			if (interpreter === e) clear(w[option + 1]);
 		}
 	}
 
@@ -858,7 +936,7 @@ function commandPrints(pipeline: ShellPipeline, i: number, scan: Scan, unit: Uni
 		if (redirect.op !== "<<<" || stdin === undefined) continue;
 		const hit = runs(stdin, redirect.target.text);
 		if (hit) return hit;
-		if (!unit.gated) clear(redirect.target);
+		clear(redirect.target);
 	}
 
 	const next = pipeline[i + 1];
@@ -878,18 +956,18 @@ function commandPrints(pipeline: ShellPipeline, i: number, scan: Scan, unit: Uni
 		if (kind.kind === "data") {
 			const hit = heredoc.quoted ? undefined : substitutionsPrint(heredoc.body, scan);
 			if (hit) return hit;
-			if (catWritesFile(pipeline, i)) clear(heredoc);
+			if (catWritesFile(pipeline, i, scan.vars)) clear(heredoc);
 			continue;
 		}
 		const hit = runs(kind, heredoc.body);
 		if (hit) return hit;
-		if (!unit.gated) clear(heredoc);
+		clear(heredoc);
 	}
 
 	const hit = readerPrints(w, e, scan, clear);
 	if (hit) return hit;
 
-	if (!unit.gated && e < w.length) {
+	if (e < w.length) {
 		for (const word of proseWords(w, e)) {
 			const literal = word.text.startsWith("--") ? word.text.slice(word.text.indexOf("=") + 1) : word.text;
 			if (word.quoted && /\s/.test(word.text) && !literalRunsCommand(literal)) clear(word);
@@ -935,17 +1013,27 @@ function readerPrints(w: ShellWord[], e: number, scan: Scan, clear: (span: Span)
 
 function shellPrints(text: string, scan: Scan): Hit | undefined {
 	const pipelines = scan.depth > MAX_DEPTH ? undefined : parseShell(text);
-	if (pipelines === undefined) return fileHit(legacyPrintedFile(text, scan.cwd, true));
-	const unit: Unit = { pipelines, gated: unitGated(pipelines), cleared: [] };
+	if (pipelines === undefined) {
+		scan.generation.runs = true;
+		return fileHit(legacyPrintedFile(text, scan.cwd, true));
+	}
+	const unit: Unit = { pipelines, cleared: [] };
 	const covered: Span[] = [];
 	for (const pipeline of pipelines) {
 		for (let i = 0; i < pipeline.length; i++) {
 			const command = pipeline[i];
+			if (commandGenerates(pipeline, i, scan.depth)) scan.generation.runs = true;
+			scan.generation.commands.push({ writes: writesFile(command), inert: inertCommand(command) });
 			covered.push(...command.words, ...command.redirects.map((r) => r.target), ...command.heredocs);
 			const hit = commandPrints(pipeline, i, scan, unit);
 			if (hit) return hit;
 			recordAssignments(command, scan.vars);
 		}
+	}
+	// Text that can run what it generates is judged by the text scan whole, with no clearance.
+	if (scan.generation.runs || writtenThenRun(scan.generation)) {
+		scan.generation.runs = true;
+		return fileHit(legacyPrintedFile(text, scan.cwd, true));
 	}
 	// A name outside every word, redirect target and heredoc body sits in a comment: bash never runs it.
 	return fileHit(
@@ -1053,11 +1141,13 @@ function codeLiterals(code: string, language: "py" | "js"): { literals: Literal[
 function codePrints(code: string, language: "py" | "js", scan: Scan): Hit | undefined {
 	const tokens = scan.depth > MAX_DEPTH ? undefined : codeLiterals(code, language);
 	if (tokens === undefined) return fileHit(legacyPrintedFile(code, scan.cwd, false));
-	const nested = (text: string) => shellPrints(text, { ...scan, isolated: false, depth: scan.depth + 1 });
+	const nested = (text: string, generation: Generation) =>
+		shellPrints(text, { ...scan, isolated: false, depth: scan.depth + 1, generation });
 	const cleared: Span[] = [];
 	for (const literal of tokens.literals) {
 		if (literal.shellExec || (/\s/.test(literal.text) && literalRunsCommand(literal.text))) {
-			const hit = nested(literal.text);
+			// A literal no run call takes is judged on its own: what it would generate marks nothing else.
+			const hit = nested(literal.text, literal.shellExec ? scan.generation : { runs: false, commands: [] });
 			if (hit) return hit;
 			cleared.push(literal);
 		} else if (/\s/.test(literal.text)) {
@@ -1109,10 +1199,12 @@ export default function (pi: ExtensionAPI) {
 			hit = fileHit(grepCredentialsFile(cwd, input.path));
 		} else if (event.toolName === "bash" && typeof input.command === "string") {
 			const shellCwd = typeof input.cwd === "string" ? resolve(cwd, expandToolPath(input.cwd)) : cwd;
-			hit = shellPrints(input.command, { cwd: shellCwd, isolated: false, depth: 0, vars: new Map() });
+			const generation = { runs: false, commands: [] };
+			hit = shellPrints(input.command, { cwd: shellCwd, isolated: false, depth: 0, vars: new Map(), generation });
 		} else if (event.toolName === "eval" && typeof input.code === "string") {
 			const language = input.language === "js" ? "js" : "py";
-			hit = codePrints(input.code, language, { cwd, isolated: false, depth: 0, vars: new Map() });
+			const generation = { runs: false, commands: [] };
+			hit = codePrints(input.code, language, { cwd, isolated: false, depth: 0, vars: new Map(), generation });
 		}
 
 		if (hit !== undefined) return refusal(event.toolName, hit);
