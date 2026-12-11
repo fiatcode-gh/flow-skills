@@ -15,7 +15,7 @@ Work: `feat/windows-support`, 2026-11-02.
 - **The OpenCode config root is discovered.** The launcher asks `opencode debug paths config` when `opencode` is on `PATH`, and otherwise uses `XDG_CONFIG_HOME` or `~\.config`, which is the verified default. The `sh` installer never asks; the contract asks for discovery where the tool can tell us. OMP's profile directory is discovered the same way with `omp --profile <p> config path`.
 - **A `.gitattributes` file with `* text=auto eol=lf` keeps LF in Windows checkouts**, so the `sh` scripts, the hook and the exclude-guard snippet run under Git Bash.
 - **The no-permission stop is proven by dropping a privilege, not by reading code.** On an elevated Windows runner, `tests/without-symlink-privilege.ps1` removes the symlink privilege from its own token and runs the installer. With Developer Mode on it must still link; with the registry value off it must stop and leave the scratch home untouched. The limits: it needs an elevated shell, it relies on Windows reading the registry value live, and it is skipped otherwise. If the second scenario does not hold on the runner, it is dropped and the stop path rests on the probe code plus the manual check.
-- **Windows support is stated as CI-tested and not yet field-tested.** The README, `docs/WINDOWS.md` and the release notes carry the same sentence. `tests/validate.py` pins the markers.
+- **Windows support is stated as CI-tested and not yet field-tested.** `docs/WINDOWS.md` and the release notes carry the same sentence; the README links to `docs/WINDOWS.md`. `tests/validate.py` pins the markers.
 
 ## Rejected alternatives
 
