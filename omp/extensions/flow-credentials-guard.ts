@@ -8,8 +8,9 @@
  * `bash` text is read as shell words (omp/lib/shell-words.ts) and `eval` code by its string literals. A credentials
  * name is cleared only where that reading shows it is not printed or run (a search pattern, prose, a data heredoc
  * written to a file, the loader idiom, a comment, a nested script judged clean), and only in text that can run nothing
- * it generates; every other mention is judged by the old text scan, and text that can run what it generates, or that
- * either reader cannot read, goes to that scan whole. The guard also refuses the CLIs that
+ * it generates; every other mention is judged by the old text scan, and text that can run what it generates
+ * (redefining a command name or saving prose a later command reads back included), or that either reader cannot
+ * read, goes to that scan whole. The guard also refuses the CLIs that
  * show a stored credential: `claude mcp get`, `gh auth token`, bare `printenv` and bare `env`.
  */
 import { realpathSync } from "node:fs";
@@ -721,14 +722,38 @@ function writesFile(command: ShellCommand): boolean {
 	return w.some(isInterpreter);
 }
 
-// Whether `pipeline[i]` can run text generated while it runs: it reads a pipe and is not inert; a process
-// substitution; a bare `exec` with a redirect; a here-string into a command that runs its stdin; an expansion in a
-// word it runs as code (its command word, a `-c` script, an `ssh` remote command, `eval` arguments, interpreter
-// code) or in an unquoted heredoc fed to a runner.
+// The standard system directories: a `PATH` made only of them reaches no program a default `PATH` cannot.
+const SYSTEM_DIRECTORIES = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];
+
+// Whether the command redefines what a command name runs: a function definition, `alias`, `hash`, `enable -f`, or a
+// `PATH` assignment (a prefix, a plain assignment, or an argument of `export`, `declare`, `env` or another command)
+// unless it sets `PATH` to standard system directories only.
+function redefinesCommand(command: ShellCommand): boolean {
+	for (const word of command.words) {
+		const assignment = assignmentOf(word);
+		if (assignment?.name !== "PATH") continue;
+		if (/^PATH\+=/.test(word.raw) || !assignment.value.split(":").every((dir) => SYSTEM_DIRECTORIES.includes(dir))) {
+			return true;
+		}
+	}
+	const w = command.words.slice(commandStart(command));
+	if (w.length > 0 && !w[0].quoted && w[0].text === "function") return true;
+	if (w.slice(0, 2).some((word) => !word.quoted && word.text.includes("()"))) return true;
+	const e = commandWord(w).index;
+	if (e >= w.length) return false;
+	if (wordIs(w[e], { alias: true, hash: true })) return true;
+	return wordIs(w[e], { enable: true }) && w.slice(e + 1).some((word) => /^-[a-z]*f/.test(word.text));
+}
+
+// Whether `pipeline[i]` can run text generated while it runs: it redefines a command name; it reads a pipe and is
+// not inert; a process substitution; a bare `exec` with a redirect; a here-string into a command that runs its
+// stdin; an expansion in a word it runs as code (its command word, a `-c` script, an `ssh` remote command, `eval`
+// arguments, interpreter code) or in an unquoted heredoc fed to a runner.
 function commandGenerates(pipeline: ShellPipeline, i: number, depth: number): boolean {
 	const command = pipeline[i];
 	const w = command.words.slice(commandStart(command));
 	const e = commandWord(w).index;
+	if (redefinesCommand(command)) return true;
 	if ([...command.words, ...command.redirects.map((r) => r.target)].some((word) => /[<>]\(/.test(word.raw))) return true;
 	if (command.piped && !inertCommand(command)) return true;
 	if (e >= w.length && w.some((word) => wordIs(word, { exec: true })) && command.redirects.length > 0) return true;
@@ -753,8 +778,15 @@ function commandGenerates(pipeline: ShellPipeline, i: number, depth: number): bo
 
 // Whether the text writes a file and also runs another command that is not inert, which may run that file.
 function writtenThenRun(generation: Generation): boolean {
-	const { commands } = generation;
-	return commands.some((writer) => writer.writes && commands.some((other) => other !== writer && !other.inert));
+	let writer = false;
+	let inertWriter = false;
+	let running = 0;
+	for (const { writes, inert } of generation.commands) {
+		writer ||= writes;
+		inertWriter ||= writes && inert;
+		if (!inert) running++;
+	}
+	return writer && (running >= 2 || (running === 1 && inertWriter));
 }
 
 // Whether a literal reads as a command rather than prose: text the lexer cannot read, a substitution, an input

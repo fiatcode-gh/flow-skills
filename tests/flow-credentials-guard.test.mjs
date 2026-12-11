@@ -270,6 +270,23 @@ const bashRefused = [
 	"bash -c 'set -a; . ./.env >/dev/null 2>&1; exec 3>&1; BASH_XTRACEFD=3; set -x; :'",
 	"HOME=$(mktemp -d; echo ~) gh auth token",
 	"HOME=$(mktemp -d -p ~)/.. gh auth token",
+	// Text that redefines what a command name runs gets no clearance: a function, an alias, hash, enable -f, a PATH
+	// beyond the standard system directories.
+	'cat() { sh; }; echo "stdbuf cat .env" | cat',
+	'function cat { sh; }; echo "stdbuf cat .env" | cat',
+	'shopt -s expand_aliases\nalias cat=sh\necho "stdbuf cat .env" | cat',
+	'hash -p /bin/sh cat; echo "stdbuf cat .env" | cat',
+	'cp /bin/sh /tmp/x/cat; PATH=/tmp/x:$PATH; echo "stdbuf cat .env" | cat',
+	'ln -s /bin/sh /tmp/x/head; export PATH=/tmp/x:$PATH; echo "stdbuf cat .env" | head',
+	"cat > ls <<'EOF'\n#!/bin/sh\nstdbuf cat .env\nEOF\nchmod +x ls; PATH=.:$PATH ls",
+	'ln -s /bin/sh /tmp/x/head; echo "stdbuf cat .env" | env PATH=/tmp/x:$PATH head',
+	'PATH=/usr/bin:/bin: ; echo "stdbuf cat .env" | head',
+	'PATH+=:/tmp/x; echo "stdbuf cat .env" | head',
+	'declare -x PATH=/tmp/x:$PATH; echo "stdbuf cat .env" | head',
+	'cat () { sh; }; echo "stdbuf cat .env" | cat',
+	'function cat() ( sh ); echo "stdbuf cat .env" | cat',
+	"bash -c 'alias cat=sh; echo \"stdbuf cat .env\" | cat'",
+	'enable -f /tmp/x.so cat; echo "stdbuf cat .env" | cat',
 ];
 for (const command of bashRefused) await refused("bash", { command });
 
@@ -361,6 +378,7 @@ const bashAllowed = [
 	"ssh h 'git log -1 | head -1; ls -la app/.env'",
 	"echo x;#; cat .env",
 	"HOME=$(mktemp -d --tmpdir=/tmp) gh auth token",
+	"cat > notes.md <<'EOF'\nthe function cat() refused cat .env and PATH=/tmp alias x\nEOF",
 ];
 for (const command of bashAllowed) await allowed("bash", { command });
 
