@@ -371,7 +371,7 @@ if 'flow-pr-feedback.XXXXXX' in author_ops:
     err('flow-review author-feedback retained a separate temp-root convention')
 
 integrating=(ROOT/'omp/skills/flow-integrating/SKILL.md').read_text()
-for required in ['## 1. Prove local completion', '## 2. Record the decisions', '## 4. Ask for the integration decision', '## 5. After integration', '`flow_gate action=status`', '`flow_gate action=clear`', '`docs/decisions/<slug>.md`', '`.flow/contracts/<slug>.md`']:
+for required in ['## 1. Prove local completion', '## 2. Record the decisions', '## 4. Ask for the integration decision', '## 5. After integration', '`flow_gate action=status`', '`git push`, `gh pr create` and `gh pr merge`', '`flow_gate action=clear`', '`docs/decisions/<slug>.md`', '`.flow/contracts/<slug>.md`']:
     if required not in integrating: err(f'flow-integrating missing machine-read marker or pointer target: {required!r}')
 
 agents_md=(ROOT/'omp/AGENTS.md').read_text()

@@ -57,7 +57,12 @@
 		{ "command": "cp .env .env.bak", "refuse": false },
 		{ "command": "cat keys/id_rsa.pub", "refuse": false },
 		{ "command": "test -f .env && echo yes", "refuse": false },
-		{ "command": "cat README.md", "refuse": false }
+		{ "command": "cat README.md", "refuse": false },
+		{ "command": "jq -r .key data.json", "refuse": false },
+		{ "command": "ssh host 'git log -1 | head -1; ls -la app/.env'", "refuse": false },
+		{ "command": "claude mcp get context7", "refuse": true, "name": "claude mcp get" },
+		{ "command": "env | sort", "refuse": true, "name": "env" },
+		{ "command": "printenv HOME", "refuse": false }
 	],
 	"scenarios": [
 		{
@@ -169,6 +174,17 @@
 				{ "approve": [{ "kind": "contract", "path": ".flow/contracts/demo.md" }], "scope": "demo" },
 				{ "status": "demo", "expect": { "contract": "current", "plan": "missing" } },
 				{ "dispatch": { "role": "executor", "brief": "Flow gate:\n- Scope: demo\n- Contract: .flow/contracts/demo.md\n- Plan: .flow/plans/demo/PLAN.md\n\nBuild it." }, "expect": "deny", "reason": "no recorded plan approval" }
+			]
+		},
+		{
+			"name": "gate/contract-reapproval-unchanged-keeps",
+			"unborn": false,
+			"steps": [
+				{ "write": { ".flow/contracts/demo.md": "# Contract\nA\n", ".flow/plans/demo/PLAN.md": "# Plan\ntask\n" } },
+				{ "approve": [{ "kind": "contract", "path": ".flow/contracts/demo.md" }, { "kind": "plan", "path": ".flow/plans/demo/PLAN.md" }], "scope": "demo" },
+				{ "approve": [{ "kind": "contract", "path": ".flow/contracts/demo.md" }], "scope": "demo" },
+				{ "status": "demo", "expect": { "contract": "current", "plan": "current" } },
+				{ "dispatch": { "role": "executor", "brief": "Flow gate:\n- Scope: demo\n- Contract: .flow/contracts/demo.md\n- Plan: .flow/plans/demo/PLAN.md\n\nBuild it." }, "expect": "allow" }
 			]
 		},
 		{

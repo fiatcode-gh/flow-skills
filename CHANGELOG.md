@@ -1,21 +1,32 @@
 # Changelog
 
-Versions follow SemVer as described in the Versioning section of the README.
+Versions follow SemVer as described in the Versioning section of `docs/REFERENCE.md`.
 
-## 6.1.0 — 2026-12-10
+## 6.1.0 — 2026-12-11
 
-Flow closes the doctrine gaps behind the slips that recurred on the 2026-12-10 field-trial audit, and the one break that printed a stored key.
+Flow closes the doctrine gaps behind the slips that recurred on the 2026-12-10 field-trial audit, and the one break that printed a stored key. It also fixes the guard defects the same audit found.
+
+### Added
+- The governance guard refuses `git push`, `gh pr create` and `gh pr merge` aimed at a repository whose recorded acceptances are all stale, and names the stale scopes.
+- The flow-skills mark, icon and favicon in `icons/`, light and dark; the README shows the mark.
 
 ### Changed
+- The README is now a short front page; its long sections moved to `docs/GETTING-STARTED.md`, `docs/INSTALL.md`, `docs/ADAPTING.md` and `docs/REFERENCE.md`.
 - `flow-execution`: operations work (server restarts and config, image bumps and deploys, history rewrites and force pushes, repository and registry deletions) runs in its own lane: a contract and a `Plan: NONE` route that names Main, the recovery checkpoint first, and a yes for each remote or destructive command or batch. It is never tiny.
 - `flow-execution`: on planned work, every multi-step acceptance capture goes to `flow-evidence-verifier`: device, emulator, browser, headless harness and live-host checks. Main keeps one short observation after `accept`. The verifier may drive a live host or headless harness its brief authorizes.
 - `flow-execution`: the recovery checkpoint also comes before the dispatch of a plan task whose executor runs device, emulator or live-host commands.
-- `flow-evidence`: a docs-only or test-only edit after an acceptance or closure review and before `accept` needs a written reason, not a new closure review. A rebase or merge after acceptance counts by its diff against the accepted tree. A fixture captured after acceptance is a test-only edit. `CLAUDE.md`, `AGENTS.md`, skills, agents and rules are production.
+- `flow-evidence`: a docs-only or test-only edit after an acceptance or closure review that passed, before or after `accept`, needs a written reason, not a new closure review; a docs-only fix for a CHANGES finding still gets a closure review. A rebase or merge after acceptance counts by its diff against the accepted tree. A fixture captured after acceptance is a test-only edit. `CLAUDE.md`, `AGENTS.md`, skills, agents and rules are production.
 - `flow-safety`: writers that run at the same time in one repository are each OMP-isolated, or they run one at a time. Every Flow agent and Main keep scratch files under `mktemp -d`. No command may print a stored credential (`claude mcp get`, `gh auth token` and the like); check such configuration with a scratch `HOME` or a count of matches.
-- `flow-integrating` fires before any push, PR, merge or deploy of finished Flow work, and runs `flow_gate action=status` first.
+- `flow-integrating` fires before any push, PR, merge or deploy of finished Flow work, with `flow_gate action=status` first: any `stale` line blocks it, and the governance guard also refuses push and PR on a stale acceptance.
 - `flow-planning`: a plan reading that narrows, relaxes or overrides a contract clause is a contract amendment, shown with the plan and approved with it in one `approve kind=contract,plan`.
-- `flow-review`, in OMP and Open WebUI: a PR that changes only documents gets COR alone, against the code it describes, and a re-review names each lens it does not re-run and why. In OMP, a review of someone else's PR creates no refs, branches, remotes or worktrees in the user's checkout, so it never uses `pr_checkout`.
+- `flow-review`, in OMP and Open WebUI: a PR that changes only documents gets COR alone, against the code it describes, and a re-review names each lens it does not re-run and why. In OMP, a review of someone else's PR creates no refs, branches, remotes or worktrees in the user's checkout, so it never uses `pr_checkout`; a worktree under `review_tmp` is for author feedback on the user's own PR only.
 - `notes-worklog` writes the `[/]` item when work starts, not at session end.
+
+### Fixed
+- The credentials guard reads `bash` text as shell words, so jq and yq programs, search patterns, quoted prose, `ssh` checks, heredoc text, prose in `eval` strings and reads of `.env.example:N` are no longer refused. Every `grep` of a credentials file, quiet or counting, stays refused. A mention the guard cannot show is harmless is refused as before, and so is every mention in a command or `eval` code that can run what it generates (a pipe into a shell, a script it writes and then runs, a shell function, alias or `PATH` change, a commit message or `printf -v` text beside another command, code that runs a command). Deliberate evasion of the guard is a listed gap in `docs/OMP-COMPATIBILITY.md`: it is a backstop, not a sandbox.
+- The credentials guard refuses `claude mcp get`, `gh auth token`, bare `env` and bare `printenv`, and a reader of a variable set in the same command to a credentials path. Its refusal says the call was refused before it ran. Piping their output to `| grep -c` stays allowed, and so does a scratch `HOME` (a literal path or `$(mktemp -d)`) for `claude mcp get` and `gh auth token`.
+- `flow_gate` works with a worktree or another repository: `present` takes an absolute path in any checkout's `.flow/`, `accept`, `status` and `clear` take `repo`, and the Flow gate block may give absolute Contract and Plan paths. Outside git it explains how to name a repository. The `accept` prompt names the repository it binds when that is not the session checkout.
+- Re-approving an unchanged contract keeps the plan, implementation and acceptance records.
 
 ## 6.0.0 — 2026-12-09
 

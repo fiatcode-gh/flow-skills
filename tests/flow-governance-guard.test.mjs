@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import guardExtension from "../omp/extensions/flow-governance-guard.ts";
@@ -96,6 +96,7 @@ try {
 		"the summary must lead the approval prompt: OMP's picker cuts later detail lines",
 	);
 	assert.match(approvalDetails.join("\n"), /\.flow\/contracts\/demo\.md/, "the approval prompt must name the artifact being approved");
+	assert.match(approvalDetails.join("\n"), /unless the contract is unchanged/, "the contract approval prompt must say an unchanged contract keeps later records");
 	for (const summary of ["Line one\nline two", "x".repeat(81)]) {
 		await assert.rejects(
 			callGate({ action: "present", scope: "demo", kind: "contract", path: ".flow/contracts/demo.md", summary }),
@@ -393,7 +394,7 @@ try {
 	const stateIn = (dir) => JSON.parse(readFileSync(join(dir, ".flow/runtime/gates.json"), "utf8"));
 	const writerIn = (scope, plan) => `# Implement\n\nFlow gate:\n- Scope: ${scope}\n- Contract: .flow/contracts/c.md\n- Plan: ${plan}`;
 
-	// Re-approving the contract drops the plan, implementation and acceptance records.
+	// Re-approving a changed contract drops the plan, implementation and acceptance records.
 	{
 		const { dir } = governedRepo();
 		await approveIn(dir, "cascade", "contract", ".flow/contracts/c.md");
@@ -402,6 +403,7 @@ try {
 		await gateIn(dir, { action: "accept", scope: "cascade", source: "test" });
 		assert.deepEqual(Object.keys(stateIn(dir).scopes.cascade.approvals).sort(), ["contract", "implementation", "plan"]);
 		assert.ok(stateIn(dir).scopes.cascade.acceptance, "precondition: acceptance recorded");
+		writeFileSync(join(dir, ".flow/contracts/c.md"), "# Contract\n\nChanged.\n");
 		await approveIn(dir, "cascade", "contract", ".flow/contracts/c.md");
 		const scopeState = stateIn(dir).scopes.cascade;
 		assert.deepEqual(Object.keys(scopeState.approvals), ["contract"], "contract re-approval must drop plan and implementation approvals");
@@ -409,6 +411,21 @@ try {
 		result = await dispatchIn(dir, { agent: "flow-plan-executor", task: writerIn("cascade", ".flow/plans/c/PLAN.md") });
 		assert.equal(result?.block, true, "a writer must be blocked after the cascade dropped its plan approval");
 		assert.match(result.reason, /no recorded plan approval/i);
+	}
+
+	// Re-approving an unchanged contract keeps them (01a22a9b#727).
+	{
+		const { dir } = governedRepo();
+		await approveIn(dir, "keep", "contract", ".flow/contracts/c.md");
+		await approveIn(dir, "keep", "plan", ".flow/plans/c/PLAN.md");
+		await approveIn(dir, "keep", "implementation", ".flow/contracts/c.md");
+		await gateIn(dir, { action: "accept", scope: "keep", source: "test" });
+		await approveIn(dir, "keep", "contract", ".flow/contracts/c.md");
+		const kept = stateIn(dir).scopes.keep;
+		assert.deepEqual(Object.keys(kept.approvals).sort(), ["contract", "implementation", "plan"], "an unchanged contract re-approval must keep plan and implementation approvals");
+		assert.ok(kept.acceptance, "an unchanged contract re-approval must keep acceptance");
+		result = await dispatchIn(dir, { agent: "flow-plan-executor", task: writerIn("keep", ".flow/plans/c/PLAN.md") });
+		assert.equal(result, undefined, "the writer must still dispatch after an unchanged contract re-approval");
 	}
 
 	// A contract and its plan presented together, then approved in either order, both stay approved:
@@ -1461,6 +1478,189 @@ try {
 	// Hub waits are OMP's; the guard passes them through untouched.
 	assert.equal(await toolCall({ toolName: "hub", input: { op: "wait", ids: ["job-1"] } }, ctx), undefined, "Flow must not intercept native hub waits");
 
+	// flow_gate acts on the repository that holds the scope's artifacts: a linked worktree of the session checkout.
+	{
+		const { dir: main, run } = caseRepo();
+		const wtParent = mkdtempSync(join(tmpdir(), "flow-governance-wt-"));
+		caseRepos.push(wtParent);
+		const wt = join(wtParent, "wt");
+		run("worktree", "add", "-q", "-b", "wt-branch", wt);
+		const wtReal = realpathSync(wt);
+		mkdirSync(join(wt, ".flow/contracts"), { recursive: true });
+		mkdirSync(join(wt, ".flow/plans/c"), { recursive: true });
+		writeFileSync(join(wt, ".flow/contracts/c.md"), "# Contract\n");
+		writeFileSync(join(wt, ".flow/plans/c/PLAN.md"), "# Plan\n");
+		const wtContract = join(wt, ".flow/contracts/c.md");
+		const wtPlan = join(wt, ".flow/plans/c/PLAN.md");
+
+		const presented = (await gateIn(main, { action: "present", scope: "wt-a", kind: "contract", path: wtContract, summary: "wt contract" })).content[0].text;
+		assert.ok(presented.includes(join(wtReal, ".flow/contracts/c.md")), "a presentation in another checkout must name the absolute path");
+		await gateIn(main, { action: "approve", scope: "wt-a", kind: "contract" });
+		assert.equal(stateIn(wt).scopes["wt-a"].approvals.contract.path, ".flow/contracts/c.md", "the approval must land in the worktree that holds the artifact");
+		assert.equal(existsSync(join(main, ".flow/runtime/gates.json")), false, "the session checkout must not get the record");
+
+		const planner = (contract) => `# Plan it\n\nFlow gate:\n- Scope: wt-a\n- Contract: ${contract}`;
+		assert.equal(await dispatchIn(main, { agent: "flow-planner", task: planner(wtContract) }), undefined, "an absolute Contract must read the worktree's gate state");
+		result = await dispatchIn(main, { agent: "flow-planner", task: planner(".flow/contracts/c.md") });
+		assert.equal(result?.block, true, "a relative Contract reads the session checkout's state");
+		assert.match(result.reason, /no recorded contract approval/);
+		assert.match(result.reason, /this session recorded scope wt-a in/);
+
+		await approveIn(main, "wt-a", "plan", wtPlan);
+		const executor = `# Do it\n\nFlow gate:\n- Scope: wt-a\n- Contract: ${wtContract}\n- Plan: .flow/plans/c/PLAN.md`;
+		assert.equal(await dispatchIn(main, { agent: "flow-plan-executor", task: executor }), undefined, "a relative Plan must be read from the absolute Contract's checkout");
+
+		const accepted = (await gateIn(main, { action: "accept", scope: "wt-a", source: "test" })).content[0].text;
+		assert.ok(stateIn(wt).scopes["wt-a"].acceptance, "accept must record in the repository the scope was approved in");
+		assert.match(accepted, / in .*wt/);
+		const verifier = `# Verify\n\nFlow gate:\n- Scope: wt-a\n- Contract: ${wtContract}`;
+		assert.equal(await dispatchIn(main, { agent: "flow-evidence-verifier", task: verifier }), undefined, "the verifier must check the worktree's acceptance");
+		writeFileSync(join(wt, "new.txt"), "x\n");
+		result = await dispatchIn(main, { agent: "flow-evidence-verifier", task: verifier });
+		assert.equal(result?.block, true, "a change in the worktree must stale its acceptance");
+		assert.match(result.reason, /repository state changed after acceptance/);
+		rmSync(join(wt, "new.txt"));
+		writeFileSync(join(main, "new.txt"), "x\n");
+		assert.equal(await dispatchIn(main, { agent: "flow-evidence-verifier", task: verifier }), undefined, "a change in the session checkout must not stale the worktree's acceptance");
+
+		for (const input of [{ action: "status", scope: "wt-a" }, { action: "status", scope: "wt-a", repo: wt }]) {
+			const status = (await gateIn(main, input)).content[0].text;
+			assert.match(status, /Repository: /, `${JSON.stringify(input)} must name the repository`);
+			assert.match(status, /contract: current/, `${JSON.stringify(input)} must read the worktree's state`);
+		}
+
+		let flowGate2;
+		let toolCall2;
+		guardExtension({
+			zod: z,
+			registerTool(definition) {
+				if (definition.name === "flow_gate") flowGate2 = definition;
+			},
+			on(event, handler) {
+				if (event === "tool_call") toolCall2 = handler;
+			},
+		});
+		const fresh = (await flowGate2.execute("gate-fresh", { action: "status", scope: "wt-a" }, undefined, undefined, { cwd: main, hasUI: true })).content[0].text;
+		assert.match(fresh, /contract: current/, "a fresh instance must find the scope in a linked worktree");
+		const acceptInput = { action: "accept", scope: "wt-a", source: "x" };
+		assert.equal(await toolCall2({ toolName: "flow_gate", input: acceptInput }, { cwd: main, hasUI: true }), undefined, "the guard must not block flow_gate");
+		assert.ok(
+			flowGate2.formatApprovalDetails(acceptInput).join("\n").includes(wtReal),
+			"the accept prompt must name a discovered linked worktree it will bind",
+		);
+
+		const cleared = (await gateIn(main, { action: "clear", scope: "wt-a" })).content[0].text;
+		assert.equal(stateIn(wt).scopes["wt-a"], undefined, "clear must remove the worktree's record");
+		assert.match(cleared, / in /);
+	}
+
+	// An independent repository is named by absolute artifact paths and repo=.
+	{
+		const { dir: session } = caseRepo();
+		const { dir: other } = governedRepo();
+		await approveIn(session, "other-a", "contract", join(other, ".flow/contracts/c.md"));
+		assert.equal(stateIn(other).scopes["other-a"].approvals.contract.path, ".flow/contracts/c.md");
+		await gateIn(session, { action: "accept", scope: "other-a", source: "test", repo: other });
+		assert.ok(stateIn(other).scopes["other-a"].acceptance, "accept with repo= must record in that repository");
+		assert.equal(existsSync(join(session, ".flow/runtime/gates.json")), false, "the session checkout must not get a record");
+		const status = (await gateIn(session, { action: "status", scope: "other-a", repo: join(other, "app.txt") })).content[0].text;
+		assert.match(status, /contract: current/, "a file path inside the repository must name its checkout");
+		assert.match(status, /acceptance: current/);
+	}
+
+	// One approve never spans two repositories.
+	{
+		const { dir: a } = governedRepo();
+		const { dir: b } = governedRepo();
+		await gateIn(a, { action: "present", scope: "other-two-a", kind: "contract", path: join(a, ".flow/contracts/c.md"), summary: "a" });
+		await gateIn(a, { action: "present", scope: "other-two-b", kind: "contract", path: join(b, ".flow/contracts/c.md"), summary: "b" });
+		const input = { action: "approve", scope: "other-two-a,other-two-b", kind: "contract" };
+		const decision = flowGate.approval(input);
+		assert.equal(decision.policy, "deny", "an approve across two repositories must be denied before the prompt");
+		assert.match(decision.reason, /more than one repository/);
+		await assert.rejects(gateIn(a, input), /more than one repository/);
+		assert.equal(existsSync(join(a, ".flow/runtime/gates.json")), false, "nothing may be recorded in either repository");
+		assert.equal(existsSync(join(b, ".flow/runtime/gates.json")), false, "nothing may be recorded in either repository");
+	}
+
+	// A single checkout's status names no repository.
+	{
+		const { dir } = governedRepo();
+		assert.doesNotMatch((await gateIn(dir, { action: "status", scope: "single" })).content[0].text, /Repository:/);
+		assert.equal(await toolCall({ toolName: "flow_gate", input: {} }, { cwd: dir, hasUI: true }), undefined);
+		assert.doesNotMatch(flowGate.formatApprovalDetails({ action: "accept", scope: "single", source: "x" }).join("\n"), /Repository/);
+	}
+
+	// A push or PR aimed at a repository whose every recorded acceptance is stale is refused before it runs.
+	const bashIn = (cwd, command, extra = {}) => toolCall({ toolName: "bash", input: { command, ...extra } }, { cwd, hasUI: true });
+	const pushAllowed = async (cwd, command, extra) => {
+		assert.equal(await bashIn(cwd, command, extra), undefined, `${command} in ${cwd} ${JSON.stringify(extra ?? {})} must pass`);
+	};
+	const pushRefused = async (cwd, command, extra) => {
+		const refusal = await bashIn(cwd, command, extra);
+		assert.equal(refusal?.block, true, `${command} in ${cwd} ${JSON.stringify(extra ?? {})} must be refused`);
+		return refusal.reason;
+	};
+	{
+		const { dir: bare } = caseRepo();
+		await pushAllowed(bare, "git push");
+
+		const { dir } = caseRepo();
+		const { dir: other } = caseRepo();
+		await gateIn(dir, { action: "accept", scope: "pub-a", source: "test" });
+		for (const command of ["git push", "gh pr create --fill", "gh pr merge 5 --squash"]) await pushAllowed(dir, command);
+
+		writeFileSync(join(dir, "app.txt"), "changed\n");
+		const reason = await pushRefused(dir, "git push origin HEAD");
+		assert.match(reason, /refused this git push before it ran/);
+		assert.match(reason, /stale: pub-a/);
+		assert.match(reason, /flow_gate accept/);
+		assert.match(await pushRefused(dir, "gh pr create --fill"), /gh pr create/);
+		assert.match(await pushRefused(dir, "gh pr merge 5 --squash"), /gh pr merge/);
+		await pushRefused(dir, "FOO=1 git push");
+		await pushRefused(dir, "git -c core.x=y push");
+		await pushRefused(root, `cd ${dir} && git push`);
+		await pushRefused(root, `git -C ${dir} push`);
+		await pushRefused(root, "git push", { cwd: dir });
+		await pushRefused(dir, 'git push "unterminated');
+		await pushRefused(dir, `(cd ${other}; git push)\ngit push`);
+		await pushRefused(dir, `(cd ${other}); (git push)`);
+		await pushRefused(root, `export D=${dir}; cd "$D" && git push`);
+		await pushAllowed(dir, `(cd ${dir}); (cd ${other}; git push)`);
+		await pushAllowed(dir, `cd ${other} && git push`);
+		await pushAllowed(dir, "gh pr create -R owner/repo --fill");
+		for (const command of ["echo git push", 'git commit -m "then git push"', "git log --grep push"]) await pushAllowed(dir, command);
+
+		await gateIn(dir, { action: "clear", scope: "pub-a" });
+		await pushAllowed(dir, "git push");
+	}
+	{
+		const { dir } = caseRepo();
+		await gateIn(dir, { action: "accept", scope: "pub-b2", source: "test" });
+		await gateIn(dir, { action: "accept", scope: "pub-b1", source: "test" });
+		writeFileSync(join(dir, "app.txt"), "changed\n");
+		assert.match(await pushRefused(dir, "git push"), /stale: pub-b1, pub-b2/, "every accepted scope is named, sorted");
+		await gateIn(dir, { action: "accept", scope: "pub-b2", source: "test" });
+		await pushAllowed(dir, "git push");
+	}
+	{
+		const { dir } = caseRepo();
+		mkdirSync(join(dir, ".flow/runtime"), { recursive: true });
+		writeFileSync(join(dir, ".flow/runtime/gates.json"), "{");
+		assert.match(await pushRefused(dir, "git push"), /failed closed/);
+	}
+	{
+		const { dir: main, run } = caseRepo();
+		const wtParent = mkdtempSync(join(tmpdir(), "flow-governance-pubwt-"));
+		caseRepos.push(wtParent);
+		const wt = join(wtParent, "wt");
+		run("worktree", "add", "-q", "-b", "pub-wt", wt);
+		await gateIn(wt, { action: "accept", scope: "pub-wt", source: "test" });
+		writeFileSync(join(wt, "app.txt"), "changed\n");
+		await pushRefused(wt, "git push");
+		await pushAllowed(main, "git push");
+	}
+
 	const savedCeiling = process.env.GIT_CEILING_DIRECTORIES;
 	try {
 		process.env.GIT_CEILING_DIRECTORIES = tmpdir();
@@ -1471,6 +1671,7 @@ try {
 
 		const nonGitCtx = { cwd: nonGit, hasUI: true };
 		const callNonGitTask = (input) => toolCall({ toolName: "task", input }, nonGitCtx);
+		await pushAllowed(nonGit, "git push");
 
 		result = await callNonGitTask({ agent: "scout", task: "Find the entry point." });
 		assert.equal(result, undefined, "ungated agent must pass outside git without touching git");
@@ -1495,6 +1696,27 @@ try {
 		});
 		assert.equal(result?.block, true, "batch with any gated role must still fail outside git");
 		assert.match(result.reason, /requires task dispatch from a git repository/);
+
+		const { dir: r } = governedRepo();
+		const rContract = join(r, ".flow/contracts/c.md");
+		await flowGate.execute("gate-nogit", { action: "present", scope: "nogit-a", kind: "contract", path: rContract, summary: "c" }, undefined, undefined, nonGitCtx);
+		await flowGate.execute("gate-nogit", { action: "approve", scope: "nogit-a", kind: "contract" }, undefined, undefined, nonGitCtx);
+		result = await callNonGitTask({ agent: "flow-planner", task: `Flow gate:\n- Scope: nogit-a\n- Contract: ${rContract}` });
+		assert.equal(result, undefined, "an absolute Contract names the repository outside git");
+		for (const input of [{ action: "status", scope: "nogit-a" }, { action: "status", scope: "nogit-a", repo: r }]) {
+			const status = (await flowGate.execute("gate-nogit", input, undefined, undefined, nonGitCtx)).content[0].text;
+			assert.match(status, /contract: current/, `${JSON.stringify(input)} outside git must read the named repository`);
+		}
+		await assert.rejects(
+			flowGate.execute("gate-nogit", { action: "present", scope: "nogit-b", kind: "contract", path: ".flow/contracts/c.md", summary: "c" }, undefined, undefined, nonGitCtx),
+			/Flow gates need a git repository/,
+		);
+		await assert.rejects(flowGate.execute("gate-nogit", { action: "status", scope: "nogit-unknown" }, undefined, undefined, nonGitCtx), /Flow gates need a git repository/);
+		writeFileSync(join(nonGit, "x.md"), "x\n");
+		await assert.rejects(
+			flowGate.execute("gate-nogit", { action: "present", scope: "nogit-c", kind: "contract", path: join(nonGit, "x.md"), summary: "c" }, undefined, undefined, nonGitCtx),
+			(error) => /must live below/.test(error.message) && /not inside a git repository/.test(error.message),
+		);
 	} finally {
 		if (savedCeiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES;
 		else process.env.GIT_CEILING_DIRECTORIES = savedCeiling;
