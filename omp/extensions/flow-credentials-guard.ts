@@ -233,7 +233,7 @@ const PROSE_FILTERS = names([
 	...["head", "tail", "cat", "tac", "nl", "grep", "egrep", "fgrep", "rg", "sort", "uniq", "wc", "cut", "tr"],
 	...["column", "fold", "tee", "less", "more", "jq"],
 ]);
-// A literal starting with one of these (or a reader, shell or interpreter) is a command, not prose.
+// A statement in a literal starting with one of these (or a reader, shell or interpreter) is a command, not prose.
 const COMMAND_WORDS = names([
 	...["ssh", "eval", ".", "source", "sudo", "su", "env", "printenv", "timeout", "xargs", "nohup", "nice", "command"],
 	...["builtin", "exec", "docker", "kubectl", "git", "cd", "claude", "gh", "set", "export", "watch", "parallel"],
@@ -940,8 +940,8 @@ function shellPrints(text: string, scan: Scan): Hit | undefined {
 	);
 }
 
-// Rule 3, eval: code is judged by its string literals. `start`/`end` cover the whole literal, quotes included.
-type Literal = { text: string; start: number; end: number; shellExec: boolean };
+// eval: code is judged by its string literals and comments. `start`/`end` cover the whole literal, quotes included.
+type Literal = Span & { text: string; shellExec: boolean };
 
 const SHELL_EXEC_CALL =
 	/(?:^|[^\w$])(?:sh|system|popen|getoutput|getstatusoutput|check_output|check_call|call|run|Popen|exec|execSync|spawnSync|execFileSync|spawn)\($/;
@@ -973,20 +973,25 @@ function templateExpressionEnd(code: string, open: number): number {
 	return -1;
 }
 
-// The string literals of `code`, in order, skipping comments; undefined when a literal or comment never closes.
-function codeLiterals(code: string, language: "py" | "js"): Literal[] | undefined {
+// The string literals of `code`, in order, and the comments it skips (a line comment ends before its newline);
+// undefined when a literal or comment never closes.
+function codeLiterals(code: string, language: "py" | "js"): { literals: Literal[]; comments: Span[] } | undefined {
 	const literals: Literal[] = [];
+	const comments: Span[] = [];
 	let i = 0;
 	while (i < code.length) {
 		const c = code[i];
 		if ((language === "py" && c === "#") || (language === "js" && c === "/" && code[i + 1] === "/")) {
 			const newline = code.indexOf("\n", i);
-			i = newline === -1 ? code.length : newline;
+			const end = newline === -1 ? code.length : newline;
+			comments.push({ start: i, end });
+			i = end;
 			continue;
 		}
 		if (language === "js" && c === "/" && code[i + 1] === "*") {
 			const close = code.indexOf("*/", i + 2);
 			if (close === -1) return undefined;
+			comments.push({ start: i, end: close + 2 });
 			i = close + 2;
 			continue;
 		}
@@ -1026,25 +1031,25 @@ function codeLiterals(code: string, language: "py" | "js"): Literal[] | undefine
 		});
 		i = close + delimiter.length;
 	}
-	return literals;
+	return { literals, comments };
 }
 
-// A literal whose first non-blank line starts with one of these is read as a shell command.
-const COMMAND_START =
-	/^(?:\S*\/)?(?:cat|tac|nl|head|tail|less|more|bat|batcat|grep|egrep|fgrep|rg|ag|ack|sed|awk|gawk|cut|sort|uniq|jq|yq|xxd|od|hexdump|strings|base64|base32|diff|paste|column|fold|tee|dd|bash|sh|zsh|dash|ksh|fish|ssh|eval|\.|source|python[0-9.]*|node|bun|deno|perl|ruby|php|sudo|env|printenv|timeout|xargs|nohup|nice|command|exec|docker|kubectl|git|cd|claude|gh|set|export)(?=\s|$)/;
-
-// Interpreter or eval code: each string literal is judged as a shell command, a path read by the code around it, or
-// prose. Code outside literals is never a candidate. Code the tokenizer cannot read falls back to the legacy scan.
+// Interpreter or eval code. A credentials name is cleared only inside a comment, a prose literal that runs no
+// command, or a shell string judged clean in full; a path literal read by the code on its line is a hit. Every other
+// name, in code outside literals included, goes to the text scan, and so does code the tokenizer cannot read.
 function codePrints(code: string, language: "py" | "js", scan: Scan): Hit | undefined {
-	const literals = scan.depth > MAX_DEPTH ? undefined : codeLiterals(code, language);
-	if (literals === undefined) return fileHit(legacyPrintedFile(code, scan.cwd, false));
+	const tokens = scan.depth > MAX_DEPTH ? undefined : codeLiterals(code, language);
+	if (tokens === undefined) return fileHit(legacyPrintedFile(code, scan.cwd, false));
 	const nested = (text: string) => shellPrints(text, { ...scan, isolated: false, depth: scan.depth + 1 });
-	for (const literal of literals) {
-		if (literal.shellExec) {
+	const cleared: Span[] = [];
+	for (const literal of tokens.literals) {
+		if (literal.shellExec || (/\s/.test(literal.text) && literalRunsCommand(literal.text))) {
 			const hit = nested(literal.text);
 			if (hit) return hit;
-		}
-		if (!/\s/.test(literal.text)) {
+			cleared.push(literal);
+		} else if (/\s/.test(literal.text)) {
+			cleared.push(literal);
+		} else {
 			const name = candidateName(literal.text, scan.cwd, scan.vars);
 			if (name === undefined) continue;
 			const lineStart = code.lastIndexOf("\n", literal.start - 1) + 1;
@@ -1055,12 +1060,11 @@ function codePrints(code: string, language: "py" | "js", scan: Scan): Hit | unde
 			) {
 				return { kind: "file", name };
 			}
-		} else if (COMMAND_START.test(literal.text.replace(/^\s+/, ""))) {
-			const hit = nested(literal.text);
-			if (hit) return hit;
 		}
 	}
-	return undefined;
+	return fileHit(
+		legacyPrintedFile(code, scan.cwd, false, (offset) => inside(tokens.comments, offset) || inside(cleared, offset)),
+	);
 }
 
 const LOADER = "a program's own loader (--env-file), or ( set -a; . <file> >/dev/null 2>&1; set +a; exec <command> ).";

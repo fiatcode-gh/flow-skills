@@ -30,7 +30,7 @@ async function allowed(toolName, input, options) {
 	assert.equal(result, undefined, `${toolName} ${JSON.stringify(input)} must be allowed, got ${JSON.stringify(result)}`);
 }
 
-// Rule 2: the read tool.
+// The read tool.
 for (const path of [
 	".env",
 	".env.local:1-20",
@@ -82,7 +82,7 @@ try {
 	rmSync(scratch, { recursive: true, force: true });
 }
 
-// Rule 2: the grep tool.
+// The grep tool.
 for (const path of [".env", "src;.env.production", "**/*credentials*.json", "!docs;.env*", "**/.mcp.json"]) {
 	await refused("grep", { pattern: "TOKEN", path });
 }
@@ -91,7 +91,7 @@ await allowed("grep", { pattern: "TOKEN", path: "src/**/*.ts" });
 await allowed("grep", { pattern: "TOKEN", path: "src;!.env" });
 await allowed("grep", { pattern: "TOKEN" });
 
-// Rule 3: bash.
+// bash.
 const bashRefused = [
 	"cat .env",
 	"cat ~/.config/opencode/service.json",
@@ -163,7 +163,7 @@ const bashRefused = [
 	"grep -q '^TOKEN=' .env && echo present",
 	"grep -l TOKEN .env.local",
 	"rg --count KEY .env",
-	// Item 5: CLIs that print a stored credential, and readers of a same-text variable.
+	// CLIs that show a stored credential, and readers of a same-text variable.
 	"claude mcp get context7 2>&1 | head -12",
 	"gh auth token",
 	"env",
@@ -229,6 +229,10 @@ const bashRefused = [
 	"bash -c '. ./.env >/dev/null 2>&1; echo $TOKEN'",
 	"bash -c '. ./.env >/dev/null 2>&1; printenv TOKEN'",
 	"( . ./.env >/dev/null 2>&1; echo $TOKEN )",
+	// Interpreter code is judged like eval code: code outside its string literals goes to the text scan.
+	"python3 -c 'cat .env'",
+	"python3 x.py -c 'cat .env'",
+	"node -e 'cat .env'",
 ];
 for (const command of bashRefused) await refused("bash", { command });
 
@@ -273,7 +277,7 @@ const bashAllowed = [
 	// Quote state does not cross a newline; a continuation does not turn a loader into a read.
 	"# Let's check the config\ncat package.json | head -20\nls -la .env",
 	"docker run \\\n  --env-file .env \\\n  app",
-	// 2026-12-10 audit and 2026-12-11 false refusals (item 4); each was refused before 6.1.0.
+	// 2026-12-10 audit and 2026-12-11 false refusals; each was refused before 6.1.0.
 	// Sources: 01a21560#155, 01a20b2c#1138, 01a21067#541, 01a230e2#223, 01a22118#180, 01a22118#183, 01a21a6a#448,
 	// 01a21a6a#762, 01a21a66#819, 01a21a66#449, 2026-12-11 heredoc, 01a20713#1040 (BRINGUP row shape), 2026-12-11
 	// `echo '…' > amend.md` (quoted prose redirected to a file). The `echo "keep …"` and `git commit -m` rows were
@@ -298,7 +302,7 @@ const bashAllowed = [
 	'git commit -m "docs: never print .mcp.json"',
 	"cat > notes.txt <<'EOF'\nthe credentials guard refused cat .env\nEOF",
 	"echo 'Decision (a): every quiet grep -q on backup/.env stays refused, counting ones too.' > /tmp/x/amend.md",
-	// Item 5 exemptions: a count, a scratch HOME, stdout to /dev/null, a command after env.
+	// CLI exemptions: a count, a scratch HOME, stdout to /dev/null, a command after env.
 	"claude mcp get context7 | grep -c ctx7sk",
 	"HOME=$(mktemp -d) claude mcp get silverbullet",
 	"HOME=$T/home claude mcp get silverbullet 2>&1 | head",
@@ -326,7 +330,7 @@ await refused("bash", { command: "cat service.json", cwd: "/home/u/.config/openc
 await refused("bash", { command: "cat service.json", cwd: "../opencode" }, { cwd: "/home/u/.config/app" });
 await allowed("bash", { command: "cat service.json", cwd: "/srv/app" });
 
-// Rule 3: eval.
+// eval.
 const evalRefused = [
 	"print(open('.env').read())",
 	"const t = await Bun.file('.env.production').text()",
@@ -342,6 +346,12 @@ const evalRefused = [
 	"text = Path('.env').read_text()",
 	'x = "unterminated\nprint(open(".env").read())',
 	"sh('printenv')",
+	// A shell string is read as commands wherever a command starts in it, after its assignments.
+	"cmd = 'LC_ALL=C cat .env'\nos.system(cmd)",
+	"bash('LC_ALL=C cat .env')",
+	"msg = 'see:\\ncat .env'\nos.system(msg)",
+	"x = 'foo; cat .env'",
+	"s = '''x\ncat .env'''\nos.system(s)",
 ];
 for (const code of evalRefused) await refused("eval", { language: "py", code });
 
@@ -349,11 +359,14 @@ const evalAllowed = [
 	"await d.commit('docs: say that .env is never printed', [])",
 	"subprocess.run(['docker', 'run', '--env-file', '.env', 'app'])",
 	"print(open('README.md').read())",
-	// Prose in strings is not a read (item 4: 01a20b2c#389, 2026-12-11 journal eval).
+	// Prose in strings is not a read (01a20b2c#389, 2026-12-11 journal eval).
 	'r = await d.commit("feat(opencode): add the flow-guard plugin", ["- opencode/plugins/flow-guard refuses read, grep and shell calls that would print a credentials file."])',
 	'entry = "- [/] fold the open backlog items: credentials guard false refusals"\njson.dump({"e": entry}, open(p, "w"))',
 	"msg = '''\nThe guard refused cat .env.\n'''\nprint(msg)",
 	"s = 'jq -r .key data.json'\nsh(s)",
+	// A comment, and prose that runs no command, are not reads.
+	"# cat .env\nprint(1)",
+	"msg = 'The guard refused cat .env.'\nprint(msg)",
 ];
 for (const code of evalAllowed) await allowed("eval", { language: "py", code });
 
