@@ -7,6 +7,7 @@ uv run --with pyyaml python tests/validate.py
 uv run python tests/planning-handoff.test.py
 uv run python tests/flow-sessions.test.py
 node --no-warnings --experimental-strip-types tests/ai-memory.test.mjs
+node --no-warnings --experimental-strip-types tests/shell-words.test.mjs
 node --no-warnings --experimental-strip-types tests/flow-evidence-guard.test.mjs
 node --no-warnings --experimental-strip-types tests/flow-governance-guard.test.mjs
 node --no-warnings --experimental-strip-types tests/flow-credentials-guard.test.mjs
@@ -14,6 +15,7 @@ node --no-warnings --experimental-strip-types tests/guard-cases.test.mjs
 # OMP loads the extensions under Bun and the guard modules load there too, so run them there when it is available.
 if command -v bun >/dev/null 2>&1; then
   bun tests/ai-memory.test.mjs
+  bun tests/shell-words.test.mjs
   bun tests/flow-evidence-guard.test.mjs
   bun tests/flow-governance-guard.test.mjs
   bun tests/flow-credentials-guard.test.mjs
