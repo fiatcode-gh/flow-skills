@@ -9,7 +9,7 @@ Integration belongs to the user.
 
 ## 1. Prove local completion
 
-A `stale` acceptance is a blocker: the governance guard refuses `git push`, `gh pr create` and `gh pr merge` on it, and `flow_gate action=status` shows it before a local merge or deploy. A `missing` line for a kind the work never used is expected: `plan` for `Plan: NONE` work, `implementation` for planned work.
+For gated work, first run `flow_gate action=status`; any `stale` line is a blocker, and the governance guard refuses `git push`, `gh pr create` and `gh pr merge` on a stale acceptance. A `missing` line for a kind the work never used is expected: `plan` for `Plan: NONE` work, `implementation` for planned work.
 
 Ensure the appropriate final test/build/lint/format/static gates cover the **current final tree/head** and inspect the final diff/status.
 
