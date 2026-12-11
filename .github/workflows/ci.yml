@@ -36,7 +36,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.2.0
       - name: Install OMP
         run: |
-          & ([scriptblock]::Create((irm https://omp.sh/install.ps1))) -Binary -Ref v18.15.0
+          & ([scriptblock]::Create((irm https://omp.sh/install.ps1))) -Binary -Ref v19.4.11
           "$env:LOCALAPPDATA\omp" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - run: pwsh -NoProfile -File tests/run.ps1
       - run: pwsh -NoProfile -File tests/windows-ci-tools.ps1
