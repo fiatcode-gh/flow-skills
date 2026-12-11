@@ -413,7 +413,7 @@ try {
 		assert.match(result.reason, /no recorded plan approval/i);
 	}
 
-	// Re-approving an unchanged contract keeps them (item 8; 01a22a9b#727).
+	// Re-approving an unchanged contract keeps them (01a22a9b#727).
 	{
 		const { dir } = governedRepo();
 		await approveIn(dir, "keep", "contract", ".flow/contracts/c.md");
@@ -1613,6 +1613,9 @@ try {
 		await pushRefused(root, "git push", { cwd: dir });
 		await pushRefused(dir, 'git push "unterminated');
 		await pushRefused(dir, `(cd ${other}; git push)\ngit push`);
+		await pushRefused(dir, `(cd ${other}); (git push)`);
+		await pushRefused(root, `export D=${dir}; cd "$D" && git push`);
+		await pushAllowed(dir, `(cd ${dir}); (cd ${other}; git push)`);
 		await pushAllowed(dir, `cd ${other} && git push`);
 		await pushAllowed(dir, "gh pr create -R owner/repo --fill");
 		for (const command of ["echo git push", 'git commit -m "then git push"', "git log --grep push"]) await pushAllowed(dir, command);

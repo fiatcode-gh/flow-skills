@@ -36,7 +36,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { agentName } from "../lib/agent-name.ts";
 import { expandToolPath, nonFileUrlPath } from "../lib/tool-path.ts";
-import { assignmentOf, commandStart, parseShell } from "../lib/shell-words.ts";
+import { commandStart, expandVars, parseShell, recordAssignments } from "../lib/shell-words.ts";
 
 type ToolInput = Record<string, unknown>;
 type GateKind = "contract" | "plan" | "implementation";
@@ -505,14 +505,11 @@ const PUBLISH_FALLBACK = /\bgit\b[^\n]*\bpush\b|\bgh\s+pr\s+(create|merge)\b/;
 
 type Publication = { cmd: string; dir: string | undefined };
 
-// `raw` with `~`, `$HOME`, `${HOME}` and same-text variables expanded, or undefined while an expansion remains.
+// `raw` with `~`, `$HOME`, `${HOME}` and same-text variables expanded (a `HOME` the text set wins), or undefined while an expansion remains.
 function expandDir(current: string | undefined, raw: string, vars: Map<string, string>): string | undefined {
 	if (current === undefined) return undefined;
 	const home = homedir();
-	const expanded = raw.replace(/^~(?=\/|$)/, home).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (whole, braced, bare) => {
-		const name = braced ?? bare;
-		return name === "HOME" ? home : (vars.get(name) ?? whole);
-	});
+	const expanded = expandVars(raw.replace(/^~(?=\/|$)/, home), vars).replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, home);
 	if (expanded.includes("$") || expanded.includes("`")) return undefined;
 	return resolve(current, expanded);
 }
@@ -527,50 +524,47 @@ function publicationTargets(command: string, start: string): Publication[] {
 	}
 	const found: Publication[] = [];
 	const vars = new Map<string, string>();
-	// One directory per subshell depth: entering copies the enclosing one, leaving drops it.
-	const dirs: (string | undefined)[] = [start];
+	// One directory per subshell group (0 is the top level): a group starts in its parent's directory, and a `cd` in it moves no sibling.
+	const dirs = new Map<number, string | undefined>([[0, start]]);
 	for (const pipeline of pipelines) {
 		for (const cmd of pipeline) {
-			const depth = cmd.groups.length;
-			while (dirs.length > depth + 1) dirs.pop();
-			while (dirs.length < depth + 1) dirs.push(dirs[dirs.length - 1]);
+			let parent = 0;
+			for (const id of cmd.groups) {
+				if (!dirs.has(id)) dirs.set(id, dirs.get(parent));
+				parent = id;
+			}
 			const at = commandStart(cmd);
-			if (at === cmd.words.length) {
-				for (const word of cmd.words) {
-					const assignment = assignmentOf(word);
-					if (!assignment) continue;
-					if (/\s/.test(assignment.value)) vars.delete(assignment.name);
-					else vars.set(assignment.name, assignment.value);
-				}
-				continue;
-			}
-			const w = cmd.words.slice(at).map((word) => word.text);
-			const name = basename(w[0]);
-			if (name === "cd" || name === "pushd") {
-				const target = w[1];
-				dirs[depth] = target === undefined ? homedir() : target === "-" ? undefined : expandDir(dirs[depth], target, vars);
-			} else if (name === "git") {
-				let dir = dirs[depth];
-				let i = 1;
-				let residual = false;
-				for (; i < w.length && w[i].startsWith("-"); i++) {
-					const option = w[i];
-					if (option === "-C") dir = i + 1 < w.length ? expandDir(dir, w[++i], vars) : undefined;
-					else if (option === "-c") i++;
-					else if (/^--(?:git-dir|work-tree)(?:=|$)/.test(option)) {
-						residual = true;
-						break;
-					}
-				}
-				if (!residual && w[i] === "push") found.push({ cmd: "git push", dir });
-			} else if (name === "gh" && w[1] === "pr" && (w[2] === "create" || w[2] === "merge")) {
-				if (!w.some((word) => word === "-R" || word === "--repo" || word.startsWith("--repo="))) {
-					found.push({ cmd: `gh pr ${w[2]}`, dir: dirs[depth] });
-				}
-			}
+			if (at < cmd.words.length) checkPublication(cmd.words.slice(at).map((word) => word.text), parent);
+			recordAssignments(cmd, vars);
 		}
 	}
 	return found;
+
+	function checkPublication(w: string[], group: number): void {
+		const name = basename(w[0]);
+		if (name === "cd" || name === "pushd") {
+			const target = w[1];
+			dirs.set(group, target === undefined ? homedir() : target === "-" ? undefined : expandDir(dirs.get(group), target, vars));
+		} else if (name === "git") {
+			let dir = dirs.get(group);
+			let i = 1;
+			let residual = false;
+			for (; i < w.length && w[i].startsWith("-"); i++) {
+				const option = w[i];
+				if (option === "-C") dir = i + 1 < w.length ? expandDir(dir, w[++i], vars) : undefined;
+				else if (option === "-c") i++;
+				else if (/^--(?:git-dir|work-tree)(?:=|$)/.test(option)) {
+					residual = true;
+					break;
+				}
+			}
+			if (!residual && w[i] === "push") found.push({ cmd: "git push", dir });
+		} else if (name === "gh" && w[1] === "pr" && (w[2] === "create" || w[2] === "merge")) {
+			if (!w.some((word) => word === "-R" || word === "--repo" || word.startsWith("--repo="))) {
+				found.push({ cmd: `gh pr ${w[2]}`, dir: dirs.get(group) });
+			}
+		}
+	}
 }
 
 // The refusal for the first publication aimed at a repository whose recorded acceptances all miss its current tree.
