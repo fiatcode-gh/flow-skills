@@ -2,7 +2,7 @@
 // Dependency-free: Node native TypeScript stripping loads the extension directly.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import guardExtension from "../omp/extensions/flow-credentials-guard.ts";
 
@@ -233,6 +233,12 @@ const bashRefused = [
 	"python3 -c 'cat .env'",
 	"python3 x.py -c 'cat .env'",
 	"node -e 'cat .env'",
+	// A HOME the guard cannot show is scratch.
+	"HOME=$X gh auth token",
+	"HOME=$HOME/ gh auth token",
+	'HOME="$(echo ~)" gh auth token',
+	"HOME=~/x gh auth token",
+	"HOME=$T/home claude mcp get silverbullet 2>&1 | head",
 ];
 for (const command of bashRefused) await refused("bash", { command });
 
@@ -305,8 +311,8 @@ const bashAllowed = [
 	// CLI exemptions: a count, a scratch HOME, stdout to /dev/null, a command after env.
 	"claude mcp get context7 | grep -c ctx7sk",
 	"HOME=$(mktemp -d) claude mcp get silverbullet",
-	"HOME=$T/home claude mcp get silverbullet 2>&1 | head",
 	"export HOME=/tmp/h; gh auth token",
+	"HOME=/tmp/scratch gh auth token",
 	"claude mcp get silverbullet >/dev/null 2>&1 && echo present",
 	"env | grep -c GH_TOKEN",
 	"env FOO=1 make test",
@@ -324,6 +330,18 @@ const bashAllowed = [
 	"ssh h 'git log -1 | head -1; ls -la app/.env'",
 ];
 for (const command of bashAllowed) await allowed("bash", { command });
+
+// A literal HOME is scratch only when it does not resolve to the home directory.
+const scratchHome = mkdtempSync(join(tmpdir(), "flow-guard-home-"));
+try {
+	const link = join(scratchHome, "link");
+	symlinkSync(homedir(), link);
+	await refused("bash", { command: `HOME=${link} gh auth token` });
+	await refused("bash", { command: `HOME=${homedir()} gh auth token` });
+	await allowed("bash", { command: `HOME=${scratchHome} gh auth token` });
+} finally {
+	rmSync(scratchHome, { recursive: true, force: true });
+}
 
 // `service.json` is a secret only under an `opencode` directory; the bash cwd decides where a relative path lands.
 await refused("bash", { command: "cat service.json", cwd: "/home/u/.config/opencode" });

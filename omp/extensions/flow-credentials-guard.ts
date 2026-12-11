@@ -556,7 +556,6 @@ const ENV_OPTIONS = ["-i", "-0", "--null", "--ignore-environment", "-"];
 const PRINTENV_OPTIONS = ["-0", "--null"];
 const GREP_COUNTERS = names(["grep", "egrep", "fgrep", "rg"]);
 const QUIET_LONG = ["--quiet", "--silent", "--count", "--count-matches", "--files-with-matches", "--files-without-match"];
-const HOME_VALUES = ["~", "~/", "$HOME", "${HOME}"];
 
 // The index in `w` of the word the command runs once `sudo`, `command`, `builtin`, `exec`, `nohup`, `time`, `nice`,
 // `timeout` and `env` are stripped, with the `HOME` an `env` wrapper gives it and whether an `env` wrapper ran out of
@@ -642,8 +641,22 @@ function cliExempt(pipeline: ShellPipeline, i: number, shape: { name: string; ho
 		if (assignment?.name === "HOME") home = assignment.value;
 	}
 	home = shape.home ?? home;
-	// Scratch: any HOME but the user's own home directory.
-	return home !== undefined && !HOME_VALUES.includes(home) && home !== homedir() && home !== `${homedir()}/`;
+	return home !== undefined && scratchHome(home);
+}
+
+// Whether `value` is shown not to be the user's home directory: a fresh `$(mktemp …)` directory, or a literal absolute
+// path that does not resolve to the home directory.
+function scratchHome(value: string): boolean {
+	if (/^\$\(\s*mktemp\b[^()$`]*\)(?:\/[^$`]*)?$/.test(value)) return true;
+	if (!value.startsWith("/") || /[$`~]/.test(value)) return false;
+	const real = (path: string) => {
+		try {
+			return realpathSync(path);
+		} catch {
+			return resolve(path);
+		}
+	};
+	return real(value) !== real(homedir());
 }
 
 function substitutionsPrint(raw: string, scan: Scan): Hit | undefined {
