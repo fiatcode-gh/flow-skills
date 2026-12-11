@@ -456,6 +456,14 @@ const evalRefused = [
 	'os.system("cat " ".env x")',
 	"print(open('.env '.strip()).read())",
 	"print(open(' .env'[1:]).read())",
+	// Code that names a lookup or a module that runs code it is given is judged by the text scan whole.
+	'cmd = "stdbuf cat .env"\nimport os\nos.__getattribute__(\'sys\' + \'tem\')(cmd)',
+	'cmd = "stdbuf cat .env"\nimport operator, os\noperator.attrgetter(\'sys\' \'tem\')(os)(cmd)',
+	'cmd = "stdbuf cat .env"\nimport os, operator\noperator.methodcaller(\'sys\' + \'tem\', cmd)(os)',
+	'cmd = "stdbuf cat .env"\nimport os\nf = dict(inspect.getmembers(os))[\'sys\' + \'tem\']\nf(cmd)',
+	'src = "x = 1; print(__import__(\'pathlib\').Path(\'.env\').read_text())"\nimport timeit\ntimeit.timeit(src, number=1)',
+	'src = "x = 1; print(__import__(\'pathlib\').Path(\'.env\').read_text())"\nimport code\ncode.InteractiveInterpreter().runsource(src)',
+	'from code import InteractiveInterpreter as I\nsrc = "print(open(\'.env\').read())"\nI().runsource(src)',
 ];
 for (const code of evalRefused) await refused("eval", { language: "py", code });
 
@@ -471,6 +479,8 @@ const evalAllowed = [
 	"# cat .env\nprint(1)",
 	"# open('.env')\nprint(1)",
 	"msg = 'The guard refused cat .env.'\nprint(msg)",
+	"msg = 'the code never prints cat .env'\nprint(msg)",
+	"code = 1\nmsg = 'the guard refused cat .env'\nprint(msg)",
 ];
 for (const code of evalAllowed) await allowed("eval", { language: "py", code });
 
@@ -482,12 +492,18 @@ for (const code of [
 	"console.log(require('fs').readFileSync(' .env'.trim(), 'utf8'))",
 	"console.log(await Bun.file(' .env'.trim()).text())",
 	"execSync('cat ' + ' .env')",
+	"const cmd = \"stdbuf cat .env\"\nconst cp = process.getBuiltinModule('node:child_' + 'process')\nconsole.log(String(cp['exec' + 'Sync'](cmd)))",
+	"const src = \"x; console.log(Deno.readTextFileSync('.env'))\"\nconst AF = (async () => {}).constructor\nawait AF(src)()",
+	"const src = \"x; console.log(Deno.readTextFileSync('.env'))\"\nglobalThis['ev' + 'al'](src)",
+	"const vm = require('vm')\nconst src = \"x; console.log(require('fs').readFileSync('.env', 'utf8'))\"\nvm.runInThisContext(src)",
+	"const { Worker } = await import('node:worker_threads')\nconst src = \"stdbuf cat .env\"\nnew Worker(src, { eval: true })",
 ]) {
 	await refused("eval", { language: "js", code });
 }
 for (const code of [
 	'const body = `the .mcp.json mention is prose`; await d.commit("docs: x", [body])',
 	"// cat .env\nconsole.log(1)",
+	"const msg = 'the code refused cat .env'\nconsole.log(msg)",
 ]) {
 	await allowed("eval", { language: "js", code });
 }

@@ -1094,9 +1094,16 @@ const SHELL_EXEC_CALL =
 const SHELL_TAG = /(?:\$|(?:^|[^\w$])sh)$/;
 // Code that runs a command, or reaches one by a name it builds, outside literals and comments.
 const RUN_NAMES =
-	/(?:^|[^\w$])(?:sh|bash|zsh|system|popen\w*|Popen|getoutput|getstatusoutput|check_output|check_call|call|run|exec\w*|spawn\w*|posix_spawn\w*|fork\w*|startfile|create_subprocess_\w+|eval|Function|Command|getattr|globals|vars|__import__|import_module|__builtins__|__dict__|\$)(?![\w$])/;
+	/(?:^|[^\w$])(?:sh|bash|zsh|system|popen\w*|Popen|getoutput|getstatusoutput|check_output|check_call|call|run|exec\w*|spawn\w*|posix_spawn\w*|fork\w*|startfile|create_subprocess_\w+|eval|Function|Command|getattr|__getattribute__|attrgetter|methodcaller|getmembers|globals|vars|__import__|import_module|__builtins__|__dict__|constructor|getBuiltinModule|binding|globalThis|Worker|\$)(?![\w$])/;
 // Modules that run commands, named anywhere in the code.
 const RUN_MODULES = /\b(?:subprocess|child_process|pty|multiprocessing|ctypes|importlib)\b/;
+// Modules that run code they are given, named by a Python import statement or by a whole literal (`require('vm')`,
+// `import('node:vm')`, `__import__('runpy')`).
+const CODE_RUNNERS = "code|codeop|timeit|doctest|runpy|vm|worker_threads";
+const CODE_RUNNER_IMPORT = new RegExp(
+	`(?:^|[;\\n])[ \\t]*(?:from[ \\t]+(?:${CODE_RUNNERS})\\b|import[ \\t][^;\\n]*\\b(?:${CODE_RUNNERS})\\b)`,
+);
+const CODE_RUNNER_LITERAL = new RegExp(`^(?:node:)?(?:${CODE_RUNNERS})$`);
 // What may stand right before and right after a standalone value, past spaces and tabs: an assignment, a call or a
 // container around it, a statement end, a comment, a line end or the code's end.
 const VALUE_BEFORE = "=(,[{:;\n";
@@ -1224,7 +1231,11 @@ function codePrints(code: string, language: "py" | "js", scan: Scan): Hit | unde
 		return fileHit(legacyPrintedFile(code, scan.cwd, false));
 	}
 	const bare = blanked(code, [...tokens.literals.filter((literal) => !literal.holdsCode), ...tokens.comments]);
-	if (RUN_NAMES.test(bare) || RUN_MODULES.test(code)) scan.generation.runs = true;
+	const codeRunner =
+		CODE_RUNNER_IMPORT.test(bare) || tokens.literals.some((literal) => CODE_RUNNER_LITERAL.test(literal.text));
+	if (RUN_NAMES.test(bare) || RUN_MODULES.test(code) || codeRunner) {
+		scan.generation.runs = true;
+	}
 	const nested = (text: string, generation: Generation) =>
 		shellPrints(text, { ...scan, isolated: false, depth: scan.depth + 1, generation });
 	const lines = (literal: Literal) => {
