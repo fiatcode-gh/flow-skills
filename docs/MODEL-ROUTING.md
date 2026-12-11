@@ -90,7 +90,7 @@ The same lists add one rule, `*.flow/runtime*`, that prompts for any shell line 
 Enable `task.isolation.enabled: true` with `isolation.backend: auto`. This exposes per-spawn isolation as a capability; it is **not** a default for every writer.
 
 - sole/sequential unit owner on a suitable feature checkout → normally non-isolated and resumable;
-- independent concurrent writers → isolated when available;
+- writers that run at the same time in one repository → each OMP-isolated, otherwise one at a time (`flow-safety`);
 - nested cheap-model leaves → share the unit owner's workspace, no isolation-inside-isolation;
 - explicitly disposable/risky experiment → isolation when useful.
 
@@ -112,7 +112,7 @@ For substantial planned work, spend judgment once: `@plan` applies COR/TTC/CRF/S
 
 Do not automatically dispatch COR/TTC/CRF again after execution-grade plan work. Add a specialist only for concrete residual risk, batch verified findings into one correction round, and use one scoped acceptance closure review by default.
 
-For unplanned/ad-hoc changes, PR review and audits, the existing `flow-review` specialist doctrine remains intact: COR and CRF always run on the initial review, TTC/SEC run or skip with reason, affected-lens reruns after fixes.
+For unplanned/ad-hoc changes, PR review and audits, the existing `flow-review` specialist doctrine remains intact: COR and CRF always run on the initial review (a PR that changes only documents gets COR alone), TTC/SEC run or skip with reason, affected-lens reruns after fixes.
 
 ## Nested delegation
 

@@ -2,7 +2,7 @@
 
 Review an existing GitHub pull request. Never modify the contributor branch.
 
-Never create refs or branches in the user's checkout for a review, for example with `git fetch origin pull/7/head:pr-7`. Read the PR head through native `pr://` reads, `pr_checkout`, or a fetch inside a fresh clone under `review_tmp`.
+Never create refs, branches, remotes or worktrees in the user's checkout for a review, for example with `git fetch origin pull/7/head:pr-7` or `pr_checkout`. Read the PR head through native `pr://` reads, or a fetch inside a fresh clone under `review_tmp`.
 
 Treat verification commands as writes when they can rewrite tracked files as a side effect — for example toolchain migrations, dependency resolution, code generation, lockfile/config upgrades, formatter/autofix, or similar bootstrap behavior. Never run such mutation-prone proof in the pinned review checkout. Run it in a disposable copy of the reviewed head under the shared `review_tmp` root from `github-operations.md` (`flow-safety` probe rule), never a fixed `/tmp/<name>` path. If no copy can run it, skip the command and mark that evidence unavailable.
 

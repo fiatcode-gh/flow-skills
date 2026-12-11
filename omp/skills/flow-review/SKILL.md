@@ -38,7 +38,7 @@ All Flow-created temporary review state follows the shared `review_tmp` conventi
 - Route COR to bundled `reviewer`, TTC to `flow-ttc-reviewer` and CRF to `flow-craft-reviewer`.
 - Route SEC to built-in `security-reviewer`, or to native `security_scan` when a dedicated scan is warranted.
 - Do not pass concrete model names.
-- Before spawning specialists, record an explicit disposition for all four change lenses: `COR run`, `CRF run`, then `TTC run/skip + reason` and `SEC run/skip + reason`.
+- Before spawning specialists, record an explicit disposition for all four change lenses: `COR run`, then `CRF run/skip + reason`, `TTC run/skip + reason` and `SEC run/skip + reason`.
 - Reasons cite the changed surface or risk, not cost alone. On a re-review, name each lens you do not re-run and why.
 - Keep the disposition in your work notes. It is an audit guard, not a user-facing checklist.
 - Run applicable lenses in parallel and blind to one another.

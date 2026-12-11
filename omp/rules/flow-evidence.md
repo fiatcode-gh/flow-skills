@@ -35,10 +35,10 @@ No material completion/correctness claim without fresh evidence appropriate to t
   - classify earlier device/manual/external evidence by its owned dependency surface;
   - rerun only affected evidence;
   - explicitly justify reuse of unaffected capsules.
-- A docs-only or test-only edit needs no new closure review, whether it comes after acceptance or after a closure review and before `accept`. Write why the edit cannot affect the reviewed behavior, rerun the proof the edit touches, show that reason in chat as the receipt, then record `accept`. Example: a README typo fix → reason and `accept`; a one-line production fix → closure review first.
+- A docs-only or test-only edit after an acceptance or closure review, before or after `accept`, needs no new closure review. Write why the edit cannot affect the reviewed behavior, rerun the proof the edit touches, show that reason in chat as the receipt, then record `accept`. Example: a README typo fix → reason and `accept`; a one-line production fix → closure review first.
 - A test fixture captured after acceptance is a test-only edit.
 - A rebase or merge after acceptance counts by its diff against the accepted tree. Changes that came only from the base and sit outside the reviewed surface need only the written reason and a new `accept`. Any other production, asset or build difference needs a closure review. Example: a conflict resolution, or a base change to a reviewed file.
-- A fix after a downstream evidence failure is such a change: it gets its own closure review, even when the closure ceiling (`flow-execution` section 7) was already reached.
+- A fix after a downstream evidence failure is a production change after acceptance: it gets its own closure review, even when the closure ceiling (`flow-execution` section 7) was already reached.
 - `flow_gate` is the mechanical backstop: it records the accepted repository state and blocks verifier dispatch after mutation.
 - Prove a writer's probe restore (`flow-safety`) by comparing the restored file to the captured snapshot, by hash or bytes. `git diff --exit-code <file>` against `HEAD` is not restoration proof when the file was already modified before the probe.
 - Structured evidence receipts must be internally self-consistent.
