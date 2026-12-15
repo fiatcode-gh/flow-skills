@@ -20,7 +20,9 @@ function run(argv, init = {}) {
 			args,
 			{
 				cwd: init.cwd,
-				env: init.env === undefined ? undefined : { ...process.env, ...init.env },
+				// Spelled out even without `init.env`: Bun's children otherwise get the environment the process started
+				// with, missing what a test set in `process.env`.
+				env: { ...process.env, ...init.env },
 				timeout: init.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 				maxBuffer: MAX_BUFFER,
 				encoding: "utf8",

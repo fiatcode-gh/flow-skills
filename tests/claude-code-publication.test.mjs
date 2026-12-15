@@ -35,7 +35,8 @@ process.env.GIT_CONFIG_GLOBAL = join(home, ".gitconfig");
 process.env.GIT_CONFIG_NOSYSTEM = "1";
 writeFileSync(process.env.GIT_CONFIG_GLOBAL, "");
 
-const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+// `env` spelled out: Bun's children otherwise miss the git config variables set above.
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, env: process.env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
 // A repository at `path` with one commit on `main`, then on `branch` when given, and `remotes` ({ name: url }).
 function repository(path, { branch, remotes = {}, defaults = {} } = {}) {
@@ -440,6 +441,91 @@ print(json.dumps((yaml.safe_load(open(sys.argv[1])) or {}).get("bash", {}).get("
 			if ((await exemptDelivery(failing, new Map(), push(checkout), cwd)) !== false) wrong.push("a failing git config");
 		}
 		assert.deepEqual(wrong, [], "each of these deliveries asks");
+	}
+
+	// --- The G2 cloud layout -------------------------------------------------------------------------------------------
+
+	{
+		// As the live cloud session has it: the session cwd is the checkout, the clone has no refs/remotes/origin/HEAD
+		// (the remote's default is read with `git ls-remote --symref`), and the global git config rewrites GitHub SSH
+		// URLs to HTTPS.
+		const G2_GLOBAL = '[url "https://github.com/"]\n\tinsteadOf = git@github.com:\n\tinsteadOf = ssh://git@github.com/\n';
+		writeFileSync(process.env.GIT_CONFIG_GLOBAL, G2_GLOBAL);
+		const members = (override) => ({
+			run: async (argv, init) => (argv[0] === "git" && argv[1] === "ls-remote" ? override : await createNodeHost().run(argv, init)),
+		});
+		const g2Checkout = (name, { defaultBranch = "main", branch = "claude/x", hostMembers } = {}) => {
+			const base = join(scratch, name);
+			const checkout = repository(join(base, "flow-web-probe"));
+			const bare = join(base, "remote.git");
+			git(base, "clone", "-q", "--bare", checkout, bare);
+			if (defaultBranch !== "main") {
+				git(checkout, "push", "-q", bare, `main:${defaultBranch}`);
+				git(bare, "symbolic-ref", "HEAD", `refs/heads/${defaultBranch}`);
+			}
+			git(checkout, "remote", "add", "origin", bare);
+			git(checkout, "switch", "-q", "-c", branch);
+			const host = createNodeHost({
+				cwd: checkout,
+				env: { HOME: home, CLAUDE_CODE_REMOTE: "true" },
+				answers: ["Refuse", "Refuse", "Refuse"],
+				...(hostMembers === undefined ? {} : { members: hostMembers }),
+			});
+			return { checkout, bare, host };
+		};
+		const push = (checkout, branch = "claude/x") => `cd ${checkout} && git push -u origin ${branch}`;
+		try {
+			assert.equal(git(scratch, "config", "--global", "--get-regexp", "^url\\.").split("\n").filter(Boolean).length, 2);
+
+			{
+				const { checkout, bare, host } = g2Checkout("g2");
+				const hook = toolCallHook();
+				for (const command of [push(checkout), "git push -u origin claude/x"]) {
+					const { answer, ran } = await call(host, command, hook);
+					assert.deepEqual(answer, { result: "ran" }, `G2: exempt from the checkout as session cwd: ${command}`);
+					assert.equal(ran, 1);
+				}
+				assert.equal(host.asked.length, 0);
+				const state = new Map();
+				assert.deepEqual(await sessionCheckout(host, state, checkout, checkout), {
+					root: checkout,
+					branch: "claude/x",
+					remotes: [{ name: "origin", pushUrls: [bare], defaultBranch: "main" }],
+				});
+				git(checkout, "config", `url.http://local_proxy@127.0.0.1:9/git/Other/Repo.insteadOf`, bare);
+				assert.equal(await exemptDelivery(host, state, push(checkout), checkout), false, "G2: an insteadOf added after capture asks");
+			}
+
+			{
+				const { checkout, bare, host } = g2Checkout("g2-unreachable");
+				rmSync(bare, { recursive: true, force: true });
+				const state = new Map();
+				assert.equal(await exemptDelivery(host, state, push(checkout), checkout), false, "G2: an unreachable remote asks");
+				assert.equal(state.size, 0);
+			}
+
+			for (const [label, override] of [
+				["truncated", { exitCode: 0, stdout: "ref: refs/heads/main\tHEAD\n", stderr: "", isTruncated: true }],
+				["no ref line", { exitCode: 0, stdout: "0123456789abcdef0123456789abcdef01234567\tHEAD\n", stderr: "", isTruncated: false }],
+				["failing", { exitCode: 128, stdout: "ref: refs/heads/main\tHEAD\n", stderr: "fatal", isTruncated: false }],
+			]) {
+				const { checkout, host } = g2Checkout(`g2-ls-remote-${label.replace(/ /gu, "-")}`, { hostMembers: members(override) });
+				assert.equal(await exemptDelivery(host, new Map(), push(checkout), checkout), false, `G2: ls-remote ${label} asks`);
+			}
+
+			{
+				const { checkout, host } = g2Checkout("g2-trunk", { defaultBranch: "trunk", branch: "trunk" });
+				const state = new Map();
+				assert.equal(await exemptDelivery(host, state, push(checkout, "trunk"), checkout), false, "G2: the ls-remote default asks");
+				assert.equal(state.size, 0, "G2: nothing is recorded on the ls-remote default");
+				git(checkout, "switch", "-q", "-c", "claude/x");
+				assert.equal(await exemptDelivery(host, state, push(checkout), checkout), true);
+				assert.equal(state.get(checkout)?.remotes[0].defaultBranch, "trunk");
+				assert.equal(await exemptDelivery(host, state, push(checkout, "trunk"), checkout), false);
+			}
+		} finally {
+			writeFileSync(process.env.GIT_CONFIG_GLOBAL, "");
+		}
 	}
 
 	{

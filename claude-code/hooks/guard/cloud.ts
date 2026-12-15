@@ -1,21 +1,24 @@
 /**
  * flow-skills — Claude Code flow-guard: the session's checkouts.
  *
- * In Claude Code on the web the session cwd is the parent of the checkouts, cloned there mid-session
- * (`<cwd>/<owner>/<repo>`), so nothing about them is known at `session.start`: they are found when needed. A cwd
- * inside a repository has that checkout alone. Otherwise every directory up to three levels below the cwd holding a
+ * In Claude Code on the web the session cwd is either the checkout itself or the parent of the checkouts, cloned there
+ * mid-session (`<cwd>/<owner>/<repo>`), so nothing about them is known at `session.start`: they are found when needed.
+ * A cwd inside a repository has that checkout alone. Otherwise every directory up to three levels below the cwd holding a
  * `.git` is a checkout when git names it as its own top level. Output that was truncated or failed, or more than
  * `MAX_CHECKOUTS`, throws: a caller that cannot list them refuses.
  *
  * `sessionCheckout` holds what a cloud session delivers from: the first time a delivery-shaped command is judged in a
  * checkout, its current branch, remotes, their push URLs and their default branches are recorded in the caller's
- * module memory, and the entry never changes afterwards. Nothing is recorded while the branch is detached, no remote
- * default can be read, or the branch is a remote's default: the cloud offers no other sign of the session's branch.
+ * module memory, and the entry never changes afterwards. A remote's default is `refs/remotes/<remote>/HEAD`, or, when
+ * the clone has none (the cloud's), the symref `git ls-remote --symref <remote> HEAD` names. Nothing is recorded while
+ * the branch is detached, no remote default can be read, or the branch is a remote's default: the cloud offers no other
+ * sign of the session's branch.
  *
  * `sessionRemote` is the remote a delivery may go to: the checkout's only remote at capture, and only while its push
- * URLs (`git remote get-url --push --all`, which a push uses every one of) are still exactly the recorded list, that
- * list is one URL, and no setting the session can change redirects a push (`remote.<name>.push`,
- * `remote.<name>.pushurl`, any `url.*.insteadOf` or `url.*.pushInsteadOf`). A git call that fails reads as redirected.
+ * URLs (`git remote get-url --push --all`, which a push uses every one of, `url.*.insteadOf` and
+ * `url.*.pushInsteadOf` rewrites applied) are still exactly the recorded list, that list is one URL, and neither
+ * `remote.<name>.push` nor `remote.<name>.pushurl` is set. The cloud image sets global `insteadOf` rules itself, so a
+ * rewrite counts only through the URL it produces. A git call that fails reads as redirected.
  */
 import type { Host } from "./host.ts";
 import { dirname } from "./node-shims.ts";
@@ -26,6 +29,7 @@ export type CloudCheckout = { root: string; branch: string; remotes: CloudRemote
 export const MAX_CHECKOUTS = 16;
 
 const GIT_TIMEOUT_MS = 10_000;
+const LS_REMOTE_TIMEOUT_MS = 20_000;
 
 // The real top level of the repository holding `dir`, or undefined when git finds none there. Truncated output throws.
 async function toplevel(host: Host, dir: string): Promise<string | undefined> {
@@ -64,12 +68,27 @@ async function remotesOf(host: Host, root: string): Promise<CloudRemote[]> {
 		const pushUrls = await gitAnswer(host, root, ["remote", "get-url", "--push", "--all", name]);
 		if (pushUrls !== undefined) remote.pushUrls = pushUrls.split("\n");
 		const head = await gitAnswer(host, root, ["symbolic-ref", "--quiet", "--short", `refs/remotes/${name}/HEAD`]);
-		if (head !== undefined && head.startsWith(`${name}/`) && head.length > name.length + 1) {
-			remote.defaultBranch = head.slice(name.length + 1);
+		if (head !== undefined) {
+			if (head.startsWith(`${name}/`) && head.length > name.length + 1) remote.defaultBranch = head.slice(name.length + 1);
+		} else {
+			const defaultBranch = await advertisedDefault(host, root, name);
+			if (defaultBranch !== undefined) remote.defaultBranch = defaultBranch;
 		}
 		remotes.push(remote);
 	}
 	return remotes;
+}
+
+// The branch the remote's HEAD names, as `git ls-remote --symref` reports it; undefined when the call fails, runs out
+// of time, its output was truncated or no `ref:` line names HEAD.
+async function advertisedDefault(host: Host, root: string, name: string): Promise<string | undefined> {
+	const result = await gitResult(host, root, ["ls-remote", "--symref", name, "HEAD"], LS_REMOTE_TIMEOUT_MS);
+	if (result?.exitCode !== 0) return undefined;
+	for (const line of result.stdout.split("\n")) {
+		const match = /^ref: refs\/heads\/(\S+)\tHEAD$/u.exec(line);
+		if (match !== null) return match[1];
+	}
+	return undefined;
 }
 
 // The cloud session's checkout holding `dir`, recorded in `state` the first time it is asked for; undefined outside the
@@ -96,9 +115,14 @@ export async function sessionCheckout(
 }
 
 // `git <args>` in `dir`, or undefined when it cannot run, runs out of time or its output was truncated.
-async function gitResult(host: Host, dir: string, args: string[]): Promise<{ exitCode: number; stdout: string } | undefined> {
+async function gitResult(
+	host: Host,
+	dir: string,
+	args: string[],
+	timeoutMs = GIT_TIMEOUT_MS,
+): Promise<{ exitCode: number; stdout: string } | undefined> {
 	try {
-		const result = await host.run(["git", ...args], { cwd: dir, timeoutMs: GIT_TIMEOUT_MS });
+		const result = await host.run(["git", ...args], { cwd: dir, timeoutMs });
 		return result.isTruncated ? undefined : result;
 	} catch {
 		return undefined;
@@ -119,17 +143,13 @@ export async function sessionRemote(host: Host, checkout: CloudCheckout): Promis
 	const current = await gitResult(host, checkout.root, ["remote", "get-url", "--push", "--all", remote.name]);
 	if (current?.exitCode !== 0 || current.stdout.trim() !== recorded) return undefined;
 	// `git config` exits 1 when nothing matches; 0 means a setting is present, anything else a failure.
-	for (const query of [
-		["--get-all", `remote.${remote.name}.push`],
-		["--get-all", `remote.${remote.name}.pushurl`],
-		["--get-regexp", "^url\\..*\\.(pushinsteadof|insteadof)$"],
-	]) {
-		if ((await gitResult(host, checkout.root, ["config", ...query]))?.exitCode !== 1) return undefined;
+	for (const key of [`remote.${remote.name}.push`, `remote.${remote.name}.pushurl`]) {
+		if ((await gitResult(host, checkout.root, ["config", "--get-all", key]))?.exitCode !== 1) return undefined;
 	}
 	return remote;
 }
 
-// The canonical roots of the session's checkouts, sorted and unique.
+// The canonical roots of the session's checkouts, sorted and unique: the cwd's own checkout when it is inside one.
 export async function checkoutRoots(host: Host, cwd: string): Promise<string[]> {
 	const own = await toplevel(host, cwd);
 	if (own !== undefined) return [own];

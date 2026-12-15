@@ -58,7 +58,7 @@ The plugin downloads when your next cloud session starts. A session that is alre
 - **Cloud sessions only.** Local Claude Code (CLI, IDE extensions, desktop app) is not supported, and nothing tests it. On a machine that is not Linux, the guard refuses every gated action: a gated dispatch or resume, `flow_gate` and publications. It also refuses them on a Claude Code older than 2.1.339.
 - **Always on.** The Flow rules and the Flow parts of the user instructions are added to every session and every subagent when it starts.
 - **`flow_gate`** is the tool `mcp__fiatcode__flow_gate`. Claude Code loads it on demand, so the model finds it with `ToolSearch` first. If it is not found, the session has no gate and Flow stops instead of recording an approval by hand.
-- **Paths.** The repository is cloned after the session starts, under the session's folder (`<owner>/<repo>`). Give `flow_gate` and every `Flow gate:` block absolute paths inside the checkout.
+- **Paths.** The session's folder is the checkout itself, or the repository is cloned after the session starts under the session's folder (`<owner>/<repo>`). Give `flow_gate` and every `Flow gate:` block absolute paths inside the checkout.
 
 ### `.flow/` lives in the transcript
 
@@ -86,7 +86,7 @@ git push -u origin <branch>
 gh api repos/<owner>/<repo>/pulls -X POST -f title=<title> -f body=<body> -f base=<base> -f head=<branch> -F draft=true
 ```
 
-`<owner>/<repo>` must be spelled out as the repository `origin` pushes to; the `{owner}/{repo}` placeholder asks, because `gh` resolves it from settings the session can change. The branch must be the session's branch: the first branch, other than the default, that a delivery is tried from. The checkout must have had exactly one remote then, and its push URL must be unchanged since (a remote with more than one URL asks), with no `remote.<name>.push`, `remote.<name>.pushurl`, `url.*.insteadOf` or `url.*.pushInsteadOf` setting. Any other push or pull request asks. The stale-acceptance refusal still applies to both. Marking the pull request ready for review, merging, publishing a review and commenting on others' pull requests still need your explicit yes and the shown text.
+`<owner>/<repo>` must be spelled out as the repository `origin` pushes to; the `{owner}/{repo}` placeholder asks, because `gh` resolves it from settings the session can change. The branch must be the session's branch: the first branch, other than the default, that a delivery is tried from. The checkout must have had exactly one remote then, and its push URL, after any `url.*.insteadOf` or `url.*.pushInsteadOf` rewrite, must be unchanged since (a remote with more than one URL asks), with no `remote.<name>.push` or `remote.<name>.pushurl` setting. When the clone has no `refs/remotes/origin/HEAD`, the default branch is read from the remote with `git ls-remote`; if that fails, delivery asks. Any other push or pull request asks. The stale-acceptance refusal still applies to both. Marking the pull request ready for review, merging, publishing a review and commenting on others' pull requests still need your explicit yes and the shown text.
 
 Pull requests go through `gh api` REST calls: the cloud's GitHub proxy rejects `gh pr …`, `gh issue …` and GraphQL. Known gaps: [CLAUDE-CODE-COMPATIBILITY.md](CLAUDE-CODE-COMPATIBILITY.md).
 
