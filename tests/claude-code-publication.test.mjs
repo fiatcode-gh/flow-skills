@@ -480,11 +480,9 @@ print(json.dumps((yaml.safe_load(open(sys.argv[1])) or {}).get("bash", {}).get("
 			{
 				const { checkout, bare, host } = g2Checkout("g2");
 				const hook = toolCallHook();
-				for (const command of [push(checkout), "git push -u origin claude/x"]) {
-					const { answer, ran } = await call(host, command, hook);
-					assert.deepEqual(answer, { result: "ran" }, `G2: exempt from the checkout as session cwd: ${command}`);
-					assert.equal(ran, 1);
-				}
+				const { answer, ran } = await call(host, push(checkout), hook);
+				assert.deepEqual(answer, { result: "ran" }, "G2: exempt from the checkout as session cwd");
+				assert.equal(ran, 1);
 				assert.equal(host.asked.length, 0);
 				const state = new Map();
 				assert.deepEqual(await sessionCheckout(host, state, checkout, checkout), {
@@ -494,6 +492,17 @@ print(json.dumps((yaml.safe_load(open(sys.argv[1])) or {}).get("bash", {}).get("
 				});
 				git(checkout, "config", `url.http://local_proxy@127.0.0.1:9/git/Other/Repo.insteadOf`, bare);
 				assert.equal(await exemptDelivery(host, state, push(checkout), checkout), false, "G2: an insteadOf added after capture asks");
+			}
+
+			{
+				// The Bash tool keeps its own cwd, which the guard cannot see: after `cd vendor/other` a bare push runs
+				// there, in another repository on the same branch, so without the leading `cd` the push asks.
+				const { checkout, host } = g2Checkout("g2-nested");
+				repository(join(checkout, "vendor/other"), { branch: "claude/x", remotes: { origin: join(scratch, "elsewhere.git") } });
+				const state = new Map();
+				assert.equal(await exemptDelivery(host, state, "git push -u origin claude/x", checkout), false, "G2: a push without `cd` asks");
+				assert.equal(await exemptDelivery(host, state, push(checkout), checkout), true);
+				assert.equal(await exemptDelivery(host, state, "git push -u origin claude/x", checkout), false, "G2: still asks after capture");
 			}
 
 			{

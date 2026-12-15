@@ -284,12 +284,15 @@ function draftShape(args: readonly string[]): Delivery | undefined {
 	};
 }
 
-// Whether the whole command is a delivery from the cloud session's checkout, which skips the dialog.
+// Whether the whole command is a delivery from the cloud session's checkout, which skips the dialog. It must start with
+// `cd <absolute path> && `: the Bash tool keeps its own cwd, which no event tells the guard, so the session cwd is no
+// reading of where the command runs.
 export async function exemptDelivery(host: Host, state: Map<string, CloudCheckout>, command: string, sessionCwd: string): Promise<boolean> {
 	if ((await host.env("CLAUDE_CODE_REMOTE")) !== "true") return false;
 	const cd = leadingCd(command);
-	const dir = cd?.dir ?? sessionCwd;
-	const argv = literalArgv(cd?.rest ?? command);
+	if (cd === undefined) return false;
+	const { dir } = cd;
+	const argv = literalArgv(cd.rest);
 	if (argv === undefined) return false;
 	let delivery: Delivery | undefined;
 	if (argv[0] === "git" && argv[1] === "push") delivery = pushShape(argv.slice(2));
