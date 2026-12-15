@@ -1,0 +1,25 @@
+{
+  "description": "Flow always-on doctrine and guard",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/context.mjs\" SessionStart flow-instructions" },
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/context.mjs\" SessionStart flow-safety" },
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/context.mjs\" SessionStart flow-evidence" },
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/context.mjs\" SessionStart flow-artifacts" }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/context.mjs\" SubagentStart flow-instructions" },
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/context.mjs\" SubagentStart flow-safety" },
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/context.mjs\" SubagentStart flow-evidence" },
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/context.mjs\" SubagentStart flow-artifacts" }
+        ]
+      }
+    ]
+  }
+}

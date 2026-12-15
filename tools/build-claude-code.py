@@ -4,7 +4,7 @@
 Usage: build-claude-code.py [--check] [--root DIR]
 
 Write mode replaces every generated file and removes extra files under the fully
-generated claude-code/skills/. --check writes nothing: it builds in memory, prints
+generated claude-code/skills/ and claude-code/context/. --check writes nothing: it builds in memory, prints
 one line per stale, missing, extra or forbidden finding and exits 1 on any.
 
 Bytes in, bytes out (UTF-8, LF); paths are written with "/" so the output is the
@@ -45,7 +45,23 @@ AGENTS = (
 # Lane agents are hand-written frontmatter with no body.
 LANES = ("flow-cor-reviewer", "flow-mechanical", "flow-sec-reviewer")
 # Directories (relative to claude-code/) that hold nothing but generated files.
-GENERATED_DIRS = ("skills/",)
+GENERATED_DIRS = ("skills/", "context/")
+# Always-on rules delivered whole as context files: claude-code/context/<name>.md from omp/rules/<name>.md.
+CONTEXT_RULES = ("flow-safety", "flow-evidence", "flow-artifacts")
+# omp/AGENTS.md sections carried into context/flow-instructions.md, in this order. The rest is author taste or
+# OMP/MCP mechanics with no cloud counterpart.
+INSTRUCTION_SECTIONS = ("## OMP / Flow execution", "## Commits", "## Communication")
+# The only port-specific doctrine; opens context/flow-instructions.md and is never rewritten.
+PREAMBLE = """\
+# Flow in Claude Code on the web (fiatcode plugin)
+
+- Skills are `fiatcode:<skill>` and agents `fiatcode:<agent>`. `flow_gate` is the deferred tool `mcp__fiatcode__flow_gate`: load it with `ToolSearch` before its first call. When `ToolSearch` does not find it, this session has no gate: stop, say so, and record no approval by hand.
+- The session's working directory can be the parent of the repository checkout (`<owner>/<repo>` under it): give `flow_gate` and every `Flow gate:` block absolute paths inside the checkout.
+- Lanes: read-only search → `Explore`; mechanical edits → `fiatcode:flow-mechanical`; correctness review → `fiatcode:flow-cor-reviewer`; security review → `fiatcode:flow-sec-reviewer`.
+- `.flow/` lives in this cloud container and is lost when the session is reclaimed. The chat transcript is the durable copy: show each artifact in full in chat before its approval, and after a reclaim rewrite the artifacts from the transcript and approve them again.
+- Cloud delivery: pushing this session's branch and opening a draft pull request is the delivery and needs no separate approval. Run them from the checkout root (or as `cd <checkout> && …`) in exactly these forms: `git push -u origin <branch>` and `gh api repos/{owner}/{repo}/pulls -X POST -f title=<title> -f body=<body> -f base=<base> -f head=<branch> -F draft=true` (`{owner}/{repo}` literal or spelled out). Marking it ready for review, merging, publishing a review and commenting on others' pull requests still need explicit approval of the action and its shown text.
+"""
+_INSTRUCTIONS_HEAD = PREAMBLE + "\n# User instructions\n\n"
 # Byte copies; no rewrite may target them and the forbidden scan skips them.
 VERBATIM = frozenset(
     {
@@ -66,6 +82,10 @@ _SEC_ROUTE = "`flow-sec-reviewer`"
 REWRITES: list[tuple[str, str, str]] = [
     # Role tokens: dropped; the agent's frontmatter carries model and effort.
     ("skills/flow-execution/SKILL.md", " (`@execute`)", ""),
+    ("context/flow-instructions.md", " (`@execute`)", ""),
+    ("context/flow-instructions.md", " (`@task`)", ""),
+    ("context/flow-instructions.md", " (`@smol`)", ""),
+    ("context/flow-instructions.md", " (`@plan`)", ""),
     ("skills/flow-execution/SKILL.md", " (`@task`)", ""),
     ("skills/flow-execution/SKILL.md", " (`@smol`)", ""),
     ("skills/flow-execution/SKILL.md", " (`@slow`)", ""),
@@ -118,6 +138,7 @@ REWRITES: list[tuple[str, str, str]] = [
     ),
     # task tool, task agents → the Agent tool, subagents.
     ("skills/flow-execution/SKILL.md", "through a generic `task` agent", "through a generic subagent"),
+    ("context/flow-instructions.md", "- Route task agents by agent name or role.", "- Route subagents by agent name."),
     ("skills/flow-external-session/SKILL.md", "Not for normal OMP task agents.", "Not for normal subagents."),
     (
         "skills/flow-external-session/SKILL.md",
@@ -125,7 +146,47 @@ REWRITES: list[tuple[str, str, str]] = [
         "Normal subagents use the Agent tool and `SendMessage`, not this skill.",
     ),
     ("skills/flow-external-session/SKILL.md", "its own internal OMP workers", "its own internal subagents"),
-    # OMP as the harness name → Claude Code.
+    # OMP as the harness name → Claude Code; OMP Plan mode, isolation, Agent Hub and review → their Claude Code
+    # counterparts and the plugin's lanes (Vibe has none).
+    ("context/flow-instructions.md", "## OMP / Flow execution\n", "## Flow execution\n"),
+    (
+        "context/flow-instructions.md",
+        "- Use OMP's own Plan mode, task-agent lifecycle, isolation, Agent Hub, Vibe, built-in review and security scanning.",
+        "- Use Claude Code's own plan mode, subagent lifecycle, the Agent tool's `isolation: \"worktree\"`, `SendMessage`, and the review and security lanes above.",
+    ),
+    (
+        "context/flow-instructions.md",
+        "Example: `Do you approve this contract?` OMP sends no todo reminder after a reply that ends with a question to the user.",
+        "Example: `Do you approve this contract?`",
+    ),
+    (
+        "context/flow-safety.md",
+        "each writer subagent is OMP-isolated;",
+        'each writer subagent runs with the Agent tool\'s `isolation: "worktree"`;',
+    ),
+    ("context/flow-safety.md", "- Use OMP isolation also for", '- Use `isolation: "worktree"` also for'),
+    # The always-on context carries the omp/AGENTS.md Commits section.
+    ("skills/flow-execution/SKILL.md", "(`AGENTS.md` Commits)", "(Commits in the user instructions)"),
+    # todo → Claude Code's task list (TodoWrite), one item per stage.
+    (
+        "context/flow-instructions.md",
+        (
+            "- Track substantial Flow work in OMP `todo`, resumed sessions too. `init` one phase per stage left: Contract, Plan, Execution, Acceptance, Integration. "
+            'Execution holds `Execute plan` until plan approval, then the plan tasks left: `append` them with `phase: "Execution"` and `rm` `Execute plan`.\n'
+            "- Track review work in `todo` too. A PR review gets the phases Review and Publication."
+        ),
+        (
+            "- Track substantial Flow work in Claude Code's task list (`TodoWrite`), resumed sessions too, one item per stage left: Contract, Plan, Execution, Acceptance, Integration. "
+            "Execution holds `Execute plan` until plan approval, then is replaced by the plan tasks left.\n"
+            "- Track review work in the task list too. A PR review gets the items Review and Publication."
+        ),
+    ),
+    # bash.patterns approval prompts → the plugin guard's publication prompts; eval → a script run through Bash.
+    (
+        "context/flow-instructions.md",
+        "so the configured approval patterns still apply.\n- Never route a push, PR, review, comment or release action through OMP `eval` or another wrapper. That bypasses the approval patterns.",
+        "so the plugin guard's publication prompts still apply.\n- Never route a push, PR, review, comment or release action through a script run through Bash or another wrapper. That bypasses the plugin guard's publication prompts.",
+    ),
     ("skills/flow-external-session/references/planning-handoff.md", "“hand this to local OMP”", "“hand this to my local session”"),
     (
         "skills/flow-external-session/references/planning-handoff.md",
@@ -139,6 +200,7 @@ REWRITES: list[tuple[str, str, str]] = [
         "the plugin guard refuses `git push` and a pull request created or merged through `gh api` on a stale acceptance",
     ),
     # bundled reviewer → flow-cor-reviewer; security-reviewer, security_scan → flow-sec-reviewer.
+    ("context/flow-safety.md", "`reviewer`, `security-reviewer`,", "`flow-cor-reviewer`, `flow-sec-reviewer`,"),
     (
         "skills/flow-review/SKILL.md",
         "every `reviewer` and `security-reviewer` brief",
@@ -389,6 +451,15 @@ class BuildError(Exception):
     pass
 
 
+def agents_section(text: str, heading: str) -> str:
+    """One `## ` section of omp/AGENTS.md: from its heading line to the next `## ` heading or EOF."""
+    match = re.search(rf"^{re.escape(heading)}\n", text, re.MULTILINE)
+    if not match:
+        raise BuildError(f"omp/AGENTS.md: missing section {heading!r}")
+    end = re.compile(r"^## ", re.MULTILINE).search(text, match.end())
+    return text[match.start() : end.start() if end else len(text)]
+
+
 def build(root: Path) -> tuple[dict[str, bytes], list[str]]:
     """Return (generated files keyed by path relative to claude-code/, error lines)."""
     omp, port = root / "omp", root / "claude-code"
@@ -419,6 +490,12 @@ def build(root: Path) -> tuple[dict[str, bytes], list[str]]:
         if body:
             errors.append(f"lane: {rel}: must end right after its closing ---")
         parts[rel] = (head, "")
+    for rule in CONTEXT_RULES:
+        _, body = split_frontmatter((omp / "rules" / f"{rule}.md").read_bytes(), f"omp/rules/{rule}.md")
+        parts[f"context/{rule}.md"] = (b"", body.decode("utf-8").lstrip("\n"))
+    agents_md = (omp / "AGENTS.md").read_bytes().decode("utf-8")
+    sections = "".join(agents_section(agents_md, heading) for heading in INSTRUCTION_SECTIONS)
+    parts["context/flow-instructions.md"] = (_INSTRUCTIONS_HEAD.encode("utf-8"), sections.rstrip("\n") + "\n")
 
     for glob, old, new in REWRITES:
         if glob in VERBATIM:

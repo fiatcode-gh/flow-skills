@@ -666,6 +666,15 @@ try:
     if market.get('name')!='flow-skills': err(f'.claude-plugin/marketplace.json: name must be "flow-skills", got {market.get("name")!r}')
     if market_plugins!=[('fiatcode','./claude-code')]: err(f'.claude-plugin/marketplace.json: must list exactly plugin "fiatcode" from "./claude-code", got {market_plugins}')
 except (OSError,ValueError,AttributeError) as e: err(f'.claude-plugin/marketplace.json: unreadable ({e})')
+# Always-on doctrine reaches the main session and every subagent through one command hook per context file.
+CC_CONTEXT=['flow-instructions','flow-safety','flow-evidence','flow-artifacts']
+try:
+    cc_hooks=json.loads((CC/'hooks/hooks.json').read_text()).get('hooks',{})
+    for event in ['SessionStart','SubagentStart']:
+        commands=[h.get('command') for group in cc_hooks.get(event,[]) for h in group.get('hooks',[])]
+        expected=[f'node "${{CLAUDE_PLUGIN_ROOT}}/hooks/context.mjs" {event} {name}' for name in CC_CONTEXT]
+        if commands!=expected: err(f'claude-code/hooks/hooks.json: {event} must run exactly {expected}, got {commands}')
+except (OSError,ValueError,AttributeError) as e: err(f'claude-code/hooks/hooks.json: unreadable ({e})')
 # The notes skills are not ported: the notes space is out of scope in cloud sessions.
 for p in CC.rglob('*') if CC.exists() else []:
     if 'notes-' in rel(p): err(f'{rel(p)}: notes files are not part of the Claude Code port')
@@ -674,7 +683,8 @@ for p in CC.rglob('*') if CC.exists() else []:
 # has a byte cap; growth needs a deliberate cap change.
 budget=json.loads((ROOT/'tests/doctrine-budget.json').read_text())
 loaded={rel(p) for p in skills+agents+rules+list((ROOT/'omp/skills').glob('*/references/*.md'))}|{'omp/AGENTS.md'}
-loaded|={rel(p) for p in list(CC.glob('skills/**/SKILL.md'))+list(CC.glob('skills/*/references/*.md'))+list(CC.glob('agents/*.md'))}
+loaded|={rel(p) for p in list(CC.glob('skills/**/SKILL.md'))+list(CC.glob('skills/*/references/*.md'))+list(CC.glob('agents/*.md'))+list(CC.glob('context/*.md'))}
+loaded|={f'claude-code/context/{name}.md' for name in CC_CONTEXT}
 for path in sorted(loaded-budget.keys()):
     err(f'tests/doctrine-budget.json: no size cap for {path}')
 for path in sorted(budget.keys()-loaded):

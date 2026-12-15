@@ -113,7 +113,7 @@ Verification ownership:
 
 ## 9. Close execution
 
-- Commit coherent behavior units (`AGENTS.md` Commits), not one commit per worker.
+- Commit coherent behavior units (Commits in the user instructions), not one commit per worker.
 - Write the recovery checkpoint `.flow/checkpoints/<head>.md` before the first of these:
   - an ADB or device command, driving an emulator, app or browser, a screenshot, a manual smoke step;
   - a command against a live production server or other hard-to-recover remote host (deploy, migration, service restart, config change, on-host check);
