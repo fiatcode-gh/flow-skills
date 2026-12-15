@@ -7,9 +7,15 @@
  * question is a `$.ui.ask` dialog held inside `tool.call`. That dialog re-enters `tool.call` as `AskUserQuestion`,
  * which passes to `next` untouched.
  *
+ * `session.start` only registers `flow_gate`; its `.catch` logs and carries the session on. The gate tool's own
+ * `tool.call` hook answers every call with `{ result: <text> }` and never calls `next`. `agent.spawn` gates dispatch
+ * and resume. Presentations live in this module's memory, never in `$.store` or `$.state`.
+ *
  * The engine's object is read in `guard/host.ts` only. This is the only file that calls `on`.
  */
 import { credentialsRefusal } from "./guard/credentials.ts";
+import { spawnRefusal } from "./guard/dispatch.ts";
+import { createGateState, FLOW_GATE_SPEC, gateAction } from "./guard/gate.ts";
 import { type Host, hostOf } from "./guard/host.ts";
 import { shellRuntimeRefusal, writeRefusal } from "./guard/runtime-writes.ts";
 import { foreignToolRefusal } from "./guard/tool-inputs.ts";
@@ -24,10 +30,22 @@ type Event = Record<string, unknown>;
 type Next = ((event: Event) => Promise<unknown>) & { readonly called: boolean };
 type Engine = Parameters<typeof hostOf>[0];
 type Hook = ($: Engine, event: Event, next: Next) => unknown;
-type On = (event: "tool.call", hook: Hook) => { catch(handler: Hook): unknown };
+type Registration = { catch(handler: Hook): unknown };
+type On = {
+	(event: "session.start" | "tool.call" | "agent.spawn", hook: Hook): Registration;
+	(event: "tool.call", matcher: { tool: string }, hook: Hook): Registration;
+};
 
 const TOOL_CALL_REASON =
 	"Flow guard failed closed: the tool.call hook could not decide. Retry; if it keeps failing, report it instead of working around it.";
+const FLOW_GATE_REASON =
+	"Flow gate failed closed: the flow_gate hook could not decide; nothing was recorded. Retry; if it keeps failing, report it instead of working around it.";
+const AGENT_SPAWN_REASON =
+	"Flow guard failed closed: the agent.spawn hook could not decide. Retry; if it keeps failing, report it instead of working around it.";
+const SESSION_START_FAILED = "Flow guard: session.start failed; flow_gate is not registered in this session.";
+
+// Presentations outlive one call but not this module: the record is the only durable state.
+const gateState = createGateState();
 
 // The guard's own dialogs come back through tool.call under this name.
 const DIALOG_TOOL = "AskUserQuestion";
@@ -53,11 +71,50 @@ async function toolCall($: Engine, event: Event, next: Next): Promise<unknown> {
 	return await decideToolCall(hostOf($), event, next);
 }
 
+async function sessionStart($: Engine, event: Event, next: Next): Promise<unknown> {
+	await hostOf($).registerTool(FLOW_GATE_SPEC);
+	return await next(event);
+}
+
+// Answers the call itself: the engine fails a registered tool's call whose result is not text.
+async function flowGate($: Engine, event: Event): Promise<unknown> {
+	const host = hostOf($);
+	const agentId = typeof event.agentId === "string" ? event.agentId : undefined;
+	return { result: await gateAction(host, gateState, event, { cwd: await host.sessionCwd(), agentId }) };
+}
+
+async function agentSpawn($: Engine, event: Event, next: Next): Promise<unknown> {
+	const refusal = await spawnRefusal(hostOf($), gateState, event);
+	return refusal === undefined ? await next(event) : { deny: refusal };
+}
+
+// A failed `session.start` is logged, not refused: the engine takes only `next(e)`'s result there. The session runs
+// without `flow_gate`; dispatch is still gated on the records made earlier. A log that fails too must not stop it.
+async function logBrokenSessionStart($: Engine, event: Event, next: Next): Promise<unknown> {
+	try {
+		await hostOf($).log(SESSION_START_FAILED);
+	} catch {
+		// Nothing else can be told; the session still starts.
+	}
+	return await next(event);
+}
+
 // A hook that already carried the call on is finished here, not refused; only a hook that never got there is denied.
 function refuseBrokenToolCall($: Engine, event: Event, next: Next): unknown {
 	return next.called ? next(event) : { deny: TOOL_CALL_REASON };
 }
 
+function refuseBrokenFlowGate(): unknown {
+	return { deny: FLOW_GATE_REASON };
+}
+
+function refuseBrokenAgentSpawn($: Engine, event: Event, next: Next): unknown {
+	return next.called ? next(event) : { deny: AGENT_SPAWN_REASON };
+}
+
 export function register(on: On): void {
+	on("session.start", sessionStart).catch(logBrokenSessionStart);
 	on("tool.call", toolCall).catch(refuseBrokenToolCall);
+	on("tool.call", { tool: FLOW_GATE_TOOL }, flowGate).catch(refuseBrokenFlowGate);
+	on("agent.spawn", agentSpawn).catch(refuseBrokenAgentSpawn);
 }

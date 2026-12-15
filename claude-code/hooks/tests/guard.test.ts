@@ -125,6 +125,125 @@ describe("fail closed", () => {
 	});
 });
 
+const GATE_TOOL = "mcp__fiatcode__flow_gate";
+const CONTRACT = "/repo/.flow/contracts/demo.md";
+
+// A repository at /repo holding one contract, answered from memory: `fs`, `process.run` (the two git questions the
+// gate asks) and the session's facts. Returns the files, so a test reads what the guard wrote.
+function repoWorld(on: Parameters<Parameters<typeof test>[1]>[1]): Map<string, string> {
+	const files = new Map<string, string>([[CONTRACT, "# demo\n"]]);
+	const dirs = new Set(["/", "/repo", "/repo/.git", "/repo/.flow", "/repo/.flow/contracts", "/home", "/home/u"]);
+	const addParents = (path: string) => {
+		for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) dirs.add(path.slice(0, at));
+	};
+	on("session.cwd", () => ({ value: "/repo" }));
+	on("session.info", () => ({ value: { transcriptPath: "", platform: "linux" } }));
+	on("session.version", () => ({ value: { version: "2.1.347", base: "2.1.347" } }));
+	mock.env(on, { HOME: "/home/u" });
+	on("fs.stat", ($, e) => {
+		if (dirs.has(e.path)) return { value: { kind: "dir", size: 0, mtimeMs: 0, isLink: false, realPath: e.path } };
+		if (files.has(e.path)) return { value: { kind: "file", size: 1, mtimeMs: 0, isLink: false, realPath: e.path } };
+		return { deny: ENOENT };
+	});
+	on("fs.exists", ($, e) => ({ value: dirs.has(e.path) || files.has(e.path) }));
+	on("fs.read", ($, e) => {
+		const text = files.get(e.path);
+		if (text === undefined) return { deny: ENOENT };
+		return { value: e.as === "bytes" ? { base64: btoa(text) } : text };
+	});
+	on("fs.write", ($, e) => {
+		files.set(e.path, e.text);
+		addParents(e.path);
+		return { value: undefined };
+	});
+	on("fs.rename", ($, e) => {
+		const text = files.get(e.from);
+		if (text === undefined) return { deny: ENOENT };
+		files.delete(e.from);
+		files.set(e.to, text);
+		addParents(e.to);
+		return { value: undefined };
+	});
+	on("process.run", ($, e) => {
+		const answer = (stdout: string, exitCode = 0) => ({
+			value: { exitCode, stdout, stderr: "", isStdoutTruncated: false, isStderrTruncated: false },
+		});
+		const argv = e.argv.join(" ");
+		if (argv === "git rev-parse --show-toplevel") return answer("/repo\n");
+		if (argv === "git rev-parse --path-format=absolute --git-common-dir") return answer("/repo/.git\n");
+		return answer("", 128);
+	});
+	return files;
+}
+
+// A stand-in for the person at the dialog: answers each AskUserQuestion with `reply` (or denies it) and counts.
+function dialog(on: Parameters<Parameters<typeof test>[1]>[1], reply: string | { deny: string }): unknown[] {
+	const questions: unknown[] = [];
+	on("tool.call", ($, e) => {
+		if (e.tool !== "AskUserQuestion") return { result: "ran" };
+		const asked = (e.questions as Array<{ question: string }>)[0].question;
+		questions.push(asked);
+		return typeof reply === "string" ? { result: { answers: { [asked]: reply } } } : reply;
+	});
+	return questions;
+}
+
+describe("flow_gate", () => {
+	test("present then approve, answered Approve, records the approval as text", async ($, on) => {
+		const files = repoWorld(on);
+		const questions = dialog(on, "Approve");
+		const presented = await $.tool.call({ tool: GATE_TOOL, action: "present", scope: "demo", kind: "contract", path: CONTRACT, summary: "demo" });
+		expect(typeof presented.result).toBe("string");
+		expect(presented.result).toStartWith("Presented contract for scope demo");
+		const approved = await $.tool.call({ tool: GATE_TOOL, action: "approve", scope: "demo", kind: "contract" });
+		expect(typeof approved.result).toBe("string");
+		expect(approved.result).toBe("Approved Flow contract revision for scope demo.");
+		expect(questions).toHaveLength(1);
+		expect(JSON.parse(files.get("/repo/.flow/runtime/gates.json") ?? "{}").scopes.demo.approvals.contract.path).toBe(
+			".flow/contracts/demo.md",
+		);
+	});
+
+	test("an approve answered Refuse records nothing and answers text", async ($, on) => {
+		const files = repoWorld(on);
+		const questions = dialog(on, "Refuse");
+		await $.tool.call({ tool: GATE_TOOL, action: "present", scope: "demo", kind: "contract", path: CONTRACT, summary: "demo" });
+		const approved = await $.tool.call({ tool: GATE_TOOL, action: "approve", scope: "demo", kind: "contract" });
+		expect(approved.result).toBe("Flow approval refused; nothing recorded.");
+		expect(questions).toHaveLength(1);
+		expect(files.has("/repo/.flow/runtime/gates.json")).toBe(false);
+	});
+
+	test("a dialog that is refused records nothing and answers text", async ($, on) => {
+		const files = repoWorld(on);
+		const questions = dialog(on, { deny: "dismissed" });
+		await $.tool.call({ tool: GATE_TOOL, action: "present", scope: "demo", kind: "contract", path: CONTRACT, summary: "demo" });
+		const approved = await $.tool.call({ tool: GATE_TOOL, action: "approve", scope: "demo", kind: "contract" });
+		expect(typeof approved.result).toBe("string");
+		expect(approved.result).toBe("Flow approval refused; nothing recorded.");
+		expect(questions).toHaveLength(1);
+		expect(files.has("/repo/.flow/runtime/gates.json")).toBe(false);
+	});
+});
+
+describe("dispatch", () => {
+	test("a planner without a recorded contract approval is denied", async ($, on) => {
+		repoWorld(on);
+		on("agent.spawn", () => ({ model: "m", agentId: "a1" }));
+		const answer = await $.agent.spawn({
+			tool_use_id: "t1",
+			prompt: "Flow gate:\n- Scope: demo\n- Contract: .flow/contracts/demo.md\n\nPlan it.",
+			description: "plan",
+			subagentType: "fiatcode:flow-planner",
+			provider: { plugin: "fiatcode", tier: "user" },
+			parentModel: "m",
+			background: false,
+			fork: false,
+		});
+		expect(answer.deny).toContain("no recorded contract approval");
+	});
+});
+
 describe("pass-through", () => {
 	test("AskUserQuestion reaches the dialog untouched", async ($, on) => {
 		const seen: unknown[] = [];

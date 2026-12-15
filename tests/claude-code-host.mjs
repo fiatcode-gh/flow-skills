@@ -1,10 +1,13 @@
 // A Node implementation of the Claude Code guard's `Host` (claude-code/hooks/guard/host.ts), at least as strict as the
 // engine: 4 MiB per output stream with a truncation flag, a 30 s default timeout that rejects, byte reads, `stat`
-// with the resolved path, and `ask` answered from a per-test script. `engineOf` turns a `Host` back into the engine
-// object a registered hook receives, so a test can drive `register` and `hostOf` without a session.
+// with the resolved path, and `ask` answered from a per-test script. As the engine does, a child's `env` is set over
+// this process's environment, and writes, renames and copies create the missing directories. `engineOf` turns a
+// `Host` back into the engine object a registered hook receives, so a test can drive `register` and `hostOf` without a
+// session.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, lstat, readFile, realpath, rename, stat, utimes, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readFile, realpath, rename, stat, utimes, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 
 const MAX_BUFFER = 4 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -17,7 +20,7 @@ function run(argv, init = {}) {
 			args,
 			{
 				cwd: init.cwd,
-				env: init.env,
+				env: init.env === undefined ? undefined : { ...process.env, ...init.env },
 				timeout: init.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 				maxBuffer: MAX_BUFFER,
 				encoding: "utf8",
@@ -73,9 +76,16 @@ export function createNodeHost(options = {}) {
 		env: async (name) => env[name],
 		readText: async (path) => await readFile(path, "utf8"),
 		readBytes: async (path) => new Uint8Array(await readFile(path)),
-		writeText: async (path, text) => await writeFile(path, text),
-		rename: async (from, to) => await rename(from, to),
+		writeText: async (path, text) => {
+			await mkdir(dirname(path), { recursive: true });
+			await writeFile(path, text);
+		},
+		rename: async (from, to) => {
+			await mkdir(dirname(to), { recursive: true });
+			await rename(from, to);
+		},
 		copy: async (from, to) => {
+			await mkdir(dirname(to), { recursive: true });
 			await copyFile(from, to);
 			const source = await stat(from);
 			await utimes(to, source.atime, source.mtime);

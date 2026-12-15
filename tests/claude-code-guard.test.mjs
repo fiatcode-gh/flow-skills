@@ -1,10 +1,11 @@
-// The Claude Code guard (claude-code/hooks/guard.ts and guard/*.ts) through the Node host: the credentials rule over
-// the shared case table, Claude Code's tool shapes, symlinks, scope gating and the registered tool.call hook with its
-// .flow/runtime and .git write rules, the shell-text rule and the foreign-tool rule.
+// The Claude Code guard (claude-code/hooks/guard.ts and guard/*.ts) through the Node host: the credentials rule's
+// Claude Code tool shapes and symlinks (the shared case table runs in tests/guard-cases.test.mjs), scope gating and
+// the registered tool.call hook with its .flow/runtime and .git write rules, the shell-text rule and the foreign-tool
+// rule.
 // Dependency-free: Node native TypeScript stripping and Bun both load the modules directly.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FLOW_GATE_TOOL, PLUGIN_NAME, register } from "../claude-code/hooks/guard.ts";
@@ -12,30 +13,8 @@ import { credentialsRefusal } from "../claude-code/hooks/guard/credentials.ts";
 import { gateAvailability } from "../claude-code/hooks/guard/scope.ts";
 import { createNodeHost, engineOf } from "./claude-code-host.mjs";
 
-const table = JSON.parse(readFileSync(new URL("./fixtures/guard-cases.json", import.meta.url), "utf8"));
 const SECRET_CWD = "/work/app";
 const host = createNodeHost({ cwd: SECRET_CWD, env: { HOME: "/home/u" } });
-
-function expectRefusal(reason, refuse, name, label) {
-	assert.equal(reason !== undefined, refuse, `${label}: expected ${refuse ? "refuse" : "allow"}, got ${JSON.stringify(reason)}`);
-	if (refuse && name !== undefined) assert.ok(reason.includes(`(${name})`), `${label}: the refusal must name (${name}), got ${reason}`);
-}
-
-// --- The shared case table (task 06 moves this into tests/guard-cases.test.mjs as the port adapter) -------------
-
-for (const { path, refuse, name } of table.secretRead) {
-	const reason = await credentialsRefusal(host, "Read", { file_path: path }, SECRET_CWD);
-	expectRefusal(reason, refuse, name, `secretRead ${JSON.stringify(path)}`);
-}
-for (const { dir, glob, refuse, name } of table.secretGrep) {
-	const input = glob === null ? { pattern: "TOKEN", path: dir } : { pattern: "TOKEN", path: dir, glob };
-	const reason = await credentialsRefusal(host, "Grep", input, SECRET_CWD);
-	expectRefusal(reason, refuse, name, `secretGrep ${JSON.stringify([dir, glob])}`);
-}
-for (const { command, refuse, name } of table.secretShell) {
-	const reason = await credentialsRefusal(host, "Bash", { command }, SECRET_CWD);
-	expectRefusal(reason, refuse, name, `secretShell ${JSON.stringify(command)}`);
-}
 
 // --- Tool shapes ---------------------------------------------------------------------------------------------------
 
@@ -135,11 +114,16 @@ function registrations() {
 const recorded = registrations();
 assert.deepEqual(
 	recorded.map(({ event, matcher }) => [event, matcher]),
-	[["tool.call", undefined]],
-	"one tool.call hook and never tool.check or tool.run",
+	[
+		["session.start", undefined],
+		["tool.call", undefined],
+		["tool.call", { tool: FLOW_GATE_TOOL }],
+		["agent.spawn", undefined],
+	],
+	"session.start, tool.call, the gate tool's tool.call and agent.spawn, never tool.check or tool.run",
 );
 for (const { event, catch: handler } of recorded) assert.equal(typeof handler, "function", `${event} must carry a .catch`);
-const [{ hook: toolCall, catch: refuseBroken }] = recorded;
+const [, { hook: toolCall, catch: refuseBroken }] = recorded;
 
 function nextRecorder(answer) {
 	const calls = [];
@@ -284,6 +268,22 @@ try {
 		"Write into a linked worktree's common dir from the checkout's parent",
 	);
 	await expectPassed(fromParent, { tool: "Write", file_path: join(checkout, "src/x.ts"), content: "x" }, "Write in the checkout");
+
+	// A session checkout's `.flow` linked to a directory outside every repository: neither the cwd nor the target's
+	// directory finds the checkout, so the session checkouts anchor the rule too.
+	const outside = join(repos, "outside-flow");
+	const linkedCheckout = join(cloud, "owner/linked");
+	mkdirSync(outside);
+	mkdirSync(linkedCheckout, { recursive: true });
+	git(linkedCheckout, "init", "-q");
+	symlinkSync(outside, join(linkedCheckout, ".flow"));
+	await expectDenied(
+		fromParent,
+		{ tool: "Write", file_path: join(outside, "runtime/gates.json"), content: "{}" },
+		RUNTIME_REASON,
+		"Write by the real path of a session checkout's .flow linked outside every repository",
+	);
+	await expectPassed(fromParent, { tool: "Write", file_path: join(outside, "notes.md"), content: "x" }, "Write beside that runtime");
 
 	const plain = join(repos, "plain");
 	mkdirSync(plain);

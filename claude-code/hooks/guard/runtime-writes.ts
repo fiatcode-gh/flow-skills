@@ -5,18 +5,21 @@
  * `.git/` or the git common directory. `writeRefusal` is OMP's `writesFlowRuntime` then `writesGit` over Claude Code's
  * write tools, async because the repository root and common dir come from `git` through `Host.run` and every real path
  * is fetched with `Host.stat` before the generated OMP helpers ask `realpathSync` for it. OMP anchors both rules at the
- * session cwd only; here they are anchored at the cwd and at the target's nearest existing directory, and a write any
- * anchor refuses is refused: in the cloud the cwd is the checkout's parent, outside every repository, so only the
- * target's directory finds the checkout's linked `.flow` or a linked worktree's common dir. A git that exits non-zero
- * means that directory is outside git, as OMP's catch reads it; any thrown error refuses, as OMP's outer catch does.
+ * session cwd only; here they are anchored at the cwd, at the target's nearest existing directory and at every session
+ * checkout (guard/cloud.ts), and a write any anchor refuses is refused: in the cloud the cwd is the checkout's parent,
+ * outside every repository, so the target's directory finds a linked worktree's common dir and the checkouts find a
+ * `.flow` linked anywhere, even outside every repository. A git that exits non-zero means that directory is outside
+ * git, as OMP's catch reads it; any thrown error refuses, as OMP's outer catch does, and so does a session whose
+ * checkouts cannot be listed.
  *
  * `shellRuntimeRefusal` is v4.2.0's text rule for `Bash`/`Monitor`: the command must not name `.flow/runtime` in any
  * case, with trailing dots, repeated separators, after quote and escape removal, glued to a redirect, option or
  * assignment, or by entering `.flow` (`cd`, `pushd`, `-C`) and naming `runtime`. Being a text search it also refuses
  * text that only mentions the directory; a name built by a variable or a glob is not seen.
  */
+import { checkoutRoots } from "./cloud.ts";
 import type { Host } from "./host.ts";
-import { dirname, resolve, setShimContext } from "./node-shims.ts";
+import { dirname, resolve, setShimContext, type ShimContext } from "./node-shims.ts";
 import {
 	canonicalWritePath,
 	GIT_WRITE_REASON,
@@ -67,22 +70,25 @@ async function nearestDir(host: Host, path: string): Promise<string> {
 	return current;
 }
 
+// The generated helpers read the shim context synchronously, and another hook may set its own while this one awaits,
+// so the context is set again right before each synchronous call.
+function withShim<T>(shim: ShimContext, read: () => T): T {
+	setShimContext(shim);
+	return read();
+}
+
 // OMP's `gitGuard` and `realRuntimeDirs` read from `anchor`: the repository root (outside git, the anchor itself) with
 // the common dir, and `<root>/.flow/runtime` and `<anchor>/.flow/runtime` with symlinks resolved.
-async function anchorRules(
-	host: Host,
-	realpaths: Map<string, string>,
-	anchor: string,
-): Promise<{ guard: GitGuard; runtimeDirs: string[] }> {
+async function anchorRules(host: Host, shim: ShimContext, anchor: string): Promise<{ guard: GitGuard; runtimeDirs: string[] }> {
 	const top = await gitLine(host, anchor, ["rev-parse", "--show-toplevel"]);
 	const common = await gitLine(host, anchor, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-	await prefetch(host, realpaths, anchor);
+	await prefetch(host, shim.realpaths, anchor);
 	const topReal = top === undefined ? undefined : (await host.stat(top))?.realPath;
-	const root = topReal ?? canonicalWritePath(anchor) ?? anchor;
+	const root = topReal ?? withShim(shim, () => canonicalWritePath(anchor)) ?? anchor;
 	const commonDir = common === undefined ? undefined : (await host.stat(common))?.realPath;
 	const dirs = [...new Set([root, anchor])].map((base) => resolve(base, STATE_RELATIVE_PATH, ".."));
-	for (const dir of dirs) await prefetch(host, realpaths, dir);
-	return { guard: { root, commonDir }, runtimeDirs: dirs.flatMap((dir) => canonicalWritePath(dir) ?? []) };
+	for (const dir of dirs) await prefetch(host, shim.realpaths, dir);
+	return { guard: { root, commonDir }, runtimeDirs: withShim(shim, () => dirs.flatMap((dir) => canonicalWritePath(dir) ?? [])) };
 }
 
 // OMP's `RUNTIME_WRITE_REASON` or `GIT_WRITE_REASON` for a `Write`, `Edit` or `NotebookEdit` call, or undefined.
@@ -91,18 +97,18 @@ export async function writeRefusal(host: Host, tool: string, input: Record<strin
 	if (field === undefined) return undefined;
 	const target = input[field];
 	if (typeof target !== "string" || !target.trim()) return undefined;
-	const realpaths = new Map<string, string>();
-	setShimContext({ home: await host.env("HOME"), realpaths });
+	const shim: ShimContext = { home: await host.env("HOME"), realpaths: new Map() };
 	let guards: GitGuard[];
 	let locations: string[];
 	try {
-		const absolute = resolve(cwd, nonFileUrlPath(target) ?? expandToolPath(target));
+		const absolute = withShim(shim, () => resolve(cwd, nonFileUrlPath(target) ?? expandToolPath(target)));
+		const anchors = new Set([cwd, await nearestDir(host, absolute), ...(await checkoutRoots(host, cwd))]);
 		const rules = [];
-		for (const anchor of new Set([cwd, await nearestDir(host, absolute)])) rules.push(await anchorRules(host, realpaths, anchor));
+		for (const anchor of anchors) rules.push(await anchorRules(host, shim, anchor));
 		guards = rules.map((rule) => rule.guard);
 		const runtimeDirs = rules.flatMap((rule) => rule.runtimeDirs);
-		await prefetch(host, realpaths, absolute);
-		locations = writeLocations(cwd, target);
+		await prefetch(host, shim.realpaths, absolute);
+		locations = withShim(shim, () => writeLocations(cwd, target));
 		if (locations.some((path) => hasRuntimeSegment(path) || runtimeDirs.some((dir) => isWithin(dir, path)))) return RUNTIME_WRITE_REASON;
 	} catch {
 		return RUNTIME_WRITE_REASON;

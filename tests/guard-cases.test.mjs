@@ -1,7 +1,8 @@
-// Runs the shared guard case table (tests/fixtures/guard-cases.json) against every harness adapter.
-// OMP is the only adapter here; a port to another harness adds its own (docs/PORTING.md), answers the
-// same cases on its own fixture repository, and fails here with the adapter and the case named.
-// Dependency-free: Node native TypeScript stripping and Bun both load the extensions directly.
+// Runs the shared guard case table (tests/fixtures/guard-cases.json) against every harness adapter: OMP's
+// extensions and the Claude Code port (claude-code/hooks/guard.ts and guard/*.ts over the Node host). Each adapter
+// answers the same cases on its own fixture repository and fails here with the adapter and the case named; after
+// every approve and accept both must have recorded the same digest or fingerprint.
+// Dependency-free: Node native TypeScript stripping and Bun both load the extensions and the port's modules directly.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -10,6 +11,10 @@ import { dirname, join } from "node:path";
 import credentialsExtension from "../omp/extensions/flow-credentials-guard.ts";
 import evidenceExtension from "../omp/extensions/flow-evidence-guard.ts";
 import governanceExtension from "../omp/extensions/flow-governance-guard.ts";
+import { register as registerPort } from "../claude-code/hooks/guard.ts";
+import { spawnRefusal } from "../claude-code/hooks/guard/dispatch.ts";
+import { createGateState, gateAction as portGateAction } from "../claude-code/hooks/guard/gate.ts";
+import { createNodeHost, engineOf } from "./claude-code-host.mjs";
 
 const table = JSON.parse(readFileSync(new URL("./fixtures/guard-cases.json", import.meta.url), "utf8"));
 const SECRET_CWD = "/work/app";
@@ -105,7 +110,104 @@ const ompAdapter = {
 	},
 };
 
-const adapters = [ompAdapter];
+// --- Claude Code adapter ---------------------------------------------------------------------------------------
+
+const PORT_ROLES = {
+	planner: "fiatcode:flow-planner",
+	executor: "fiatcode:flow-plan-executor",
+	implementer: "fiatcode:flow-implementer",
+	mechanical: "fiatcode:flow-mechanical",
+	verifier: "fiatcode:flow-evidence-verifier",
+	reader: "Explore",
+};
+
+// The port's registered tool.call hook: the decision a session's Read, Grep or Bash call gets.
+function portToolCall() {
+	const hooks = [];
+	registerPort((event, ...rest) => {
+		if (event === "tool.call" && rest.length === 1) hooks.push(rest[0]);
+		return { catch() {} };
+	});
+	assert.equal(hooks.length, 1, "claude-code: the guard must register one unmatched tool.call hook");
+	return hooks[0];
+}
+
+const portHook = portToolCall();
+const secretHost = createNodeHost({ cwd: SECRET_CWD, env: { HOME: "/home/u" } });
+
+async function portCall(event) {
+	const next = async () => {
+		next.called = true;
+		return { result: "ran" };
+	};
+	next.called = false;
+	const answer = await portHook(engineOf(secretHost), event, next);
+	return answer?.deny !== undefined ? { refused: true, reason: answer.deny } : { refused: false };
+}
+
+// A gate answer is always text; one that does not start the way success does is the gate's refusal.
+async function expectGate(gate, input, success) {
+	const answer = await gate(input);
+	assert.equal(typeof answer, "string", `claude-code: flow_gate answers text, got ${JSON.stringify(answer)}`);
+	if (!answer.startsWith(success)) throw new Error(answer);
+	return answer;
+}
+
+const portAdapter = {
+	name: "claude-code",
+	read: (_cwd, path) => portCall({ tool: "Read", file_path: path }),
+	grep: (_cwd, dir, glob) => portCall(glob === null ? { tool: "Grep", pattern: "TOKEN", path: dir } : { tool: "Grep", pattern: "TOKEN", path: dir, glob }),
+	shell: (_cwd, command) => portCall({ tool: "Bash", command }),
+	open(root) {
+		let cwd = root;
+		let asks = 0;
+		const state = createGateState();
+		const host = createNodeHost({
+			members: {
+				sessionCwd: async () => cwd,
+				ask: async () => {
+					asks += 1;
+					return "Approve";
+				},
+			},
+		});
+		const gate = async (input) => portGateAction(host, state, input, { cwd, agentId: undefined });
+		const asked = async (action) => {
+			const before = asks;
+			await action();
+			assert.equal(asks - before, 1, "claude-code: one approve or accept asks exactly once");
+		};
+		return {
+			setRoot(next) {
+				cwd = next;
+			},
+			async approve(scope, items) {
+				for (const { kind, path } of items) {
+					await expectGate(gate, { action: "present", scope, kind, path, summary: `${kind} for ${scope}` }, "Presented");
+				}
+				await asked(() => expectGate(gate, { action: "approve", scope, kind: items.map(({ kind }) => kind).join(",") }, "Approved"));
+			},
+			async accept(scopes) {
+				await asked(() => expectGate(gate, { action: "accept", scope: scopes.join(","), source: "guard-cases closure" }, "Recorded Flow acceptance"));
+			},
+			async dispatch(role, brief) {
+				const reason = await spawnRefusal(host, state, { subagentType: PORT_ROLES[role], prompt: brief });
+				return reason === undefined ? { refused: false } : { refused: true, reason };
+			},
+			async status(scope) {
+				return parseStatus(await gate({ action: "status", scope }));
+			},
+			recorded(scope, kind) {
+				const path = join(cwd, ".flow/runtime/gates.json");
+				if (!existsSync(path)) return undefined;
+				const entry = JSON.parse(readFileSync(path, "utf8")).scopes?.[scope];
+				return kind === "accept" ? entry?.acceptance?.fingerprint : entry?.approvals?.[kind]?.sha256;
+			},
+		};
+	},
+};
+
+const adapters = [ompAdapter, portAdapter];
 
 // --- Runner ------------------------------------------------------------------
 
