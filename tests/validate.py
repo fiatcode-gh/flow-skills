@@ -660,6 +660,12 @@ try:
     if plugin.get('name')!='fiatcode': err(f'claude-code/.claude-plugin/plugin.json: name must be "fiatcode", got {plugin.get("name")!r}')
     if plugin.get('version')!=cc_version: err(f'claude-code/.claude-plugin/plugin.json: version must equal VERSION {cc_version!r}, got {plugin.get("version")!r}')
 except (OSError,ValueError) as e: err(f'claude-code/.claude-plugin/plugin.json: unreadable ({e})')
+# The guard serves flow_gate under the engine's name for a registered tool: mcp__<plugin>__flow_gate.
+try:
+    gate_tool=re.search(r'^export const FLOW_GATE_TOOL = "([^"]*)";$',(CC/'hooks/guard.ts').read_text(),re.MULTILINE)
+    expected_gate=f'mcp__{plugin.get("name")}__flow_gate'
+    if not gate_tool or gate_tool.group(1)!=expected_gate: err(f'claude-code/hooks/guard.ts: FLOW_GATE_TOOL must be {expected_gate!r}, got {gate_tool.group(1) if gate_tool else None!r}')
+except (OSError,NameError,AttributeError) as e: err(f'claude-code/hooks/guard.ts: FLOW_GATE_TOOL unreadable ({e})')
 try:
     market=json.loads((ROOT/'.claude-plugin/marketplace.json').read_text())
     market_plugins=[(p.get('name'),p.get('source')) for p in market.get('plugins',[])]

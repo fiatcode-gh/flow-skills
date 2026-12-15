@@ -82,6 +82,33 @@ try:
     result = build(verbatim, "--check")
     assert result.returncode == 1, result.stdout + result.stderr
     assert "stale: skills/flow-tdd/SKILL.md" in result.stdout.splitlines(), result.stdout
+
+    # The guard's OMP code is generated too: a changed source makes its copy stale, a stray file is extra.
+    guard = fresh_copy()
+    copies.append(guard)
+    with (guard / "omp/lib/shell-words.ts").open("a", encoding="utf-8") as fh:
+        fh.write("// A line the committed port does not have.\n")
+    (guard / "claude-code/hooks/guard/omp/stray.ts").write_text("export {};\n", encoding="utf-8")
+    result = build(guard, "--check")
+    assert result.returncode == 1, result.stdout + result.stderr
+    lines = result.stdout.splitlines()
+    assert "stale: hooks/guard/omp/shell-words.ts" in lines, result.stdout
+    assert "extra: hooks/guard/omp/stray.ts" in lines, result.stdout
+
+    # An extracted region fails the build when its markers or its fixed header no longer fit the source.
+    CREDENTIALS = "omp/extensions/flow-credentials-guard.ts"
+    LAST_IMPORT = 'import { expandToolPath, nonFileUrlPath } from "../lib/tool-path.ts";\n'
+    for old, new, message in [
+        ("export default function (pi", "function register(pi", "`export default function` not found"),
+        (LAST_IMPORT, LAST_IMPORT + 'import { stat } from "node:fs";\n', "imports stat, which the fixed header does not"),
+        ("nonFileUrlPath(candidate) ?? ", "", "nonFileUrlPath is not used by the extracted body"),
+    ]:
+        broken = fresh_copy()
+        copies.append(broken)
+        replace_once(broken / CREDENTIALS, old, new)
+        result = build(broken)
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert result.stdout == f"{CREDENTIALS}: {message}\n", result.stdout
 finally:
     for root in copies:
         shutil.rmtree(root, ignore_errors=True)

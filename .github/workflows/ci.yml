@@ -23,6 +23,13 @@ jobs:
           bun-version: 1.3.14
       - run: sh tests/run.sh
 
+  # Claude Code's own validator and mod test kit on the pinned version (tests/claude-code-kit.sh installs it).
+  claude-code:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: sh tests/claude-code-kit.sh
+
   # Windows: validator, PowerShell installer tests, Git Bash parts of the suite, real OMP checks. See docs/WINDOWS.md.
   windows:
     runs-on: windows-latest
