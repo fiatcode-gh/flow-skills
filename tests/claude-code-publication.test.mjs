@@ -266,7 +266,8 @@ print(json.dumps((yaml.safe_load(open(sys.argv[1])) or {}).get("bash", {}).get("
 		return { cwd, checkout, host };
 	};
 	const BODY = '"first line\nsecond line"';
-	const draft = (checkout, endpoint = "repos/{owner}/{repo}/pulls", fields = "-f head=claude/x -F draft=true") =>
+	const PLACEHOLDER = "repos/{owner}/{repo}/pulls";
+	const draft = (checkout, endpoint = "repos/O/R/pulls", fields = "-f head=claude/x -F draft=true") =>
 		`cd ${checkout} && gh api ${endpoint} -X POST -f title=T -f body=${BODY} -f base=main ${fields}`;
 
 	{
@@ -275,7 +276,7 @@ print(json.dumps((yaml.safe_load(open(sys.argv[1])) or {}).get("bash", {}).get("
 		assert.deepEqual(await sessionCheckout(host, state, checkout, cwd), {
 			root: checkout,
 			branch: "claude/x",
-			remotes: [{ name: "origin", slug: "o/r", defaultBranch: "main" }],
+			remotes: [{ name: "origin", pushUrl: "http://local_proxy@127.0.0.1:9/git/O/R", defaultBranch: "main" }],
 		});
 		assert.equal(await sessionCheckout(createNodeHost({ cwd, env: { HOME: home } }), new Map(), checkout, cwd), undefined, "cloud only");
 
@@ -283,7 +284,6 @@ print(json.dumps((yaml.safe_load(open(sys.argv[1])) or {}).get("bash", {}).get("
 		for (const command of [
 			`cd ${checkout} && git push -u origin claude/x`,
 			draft(checkout),
-			draft(checkout, "repos/O/R/pulls"),
 			draft(checkout, "/repos/o/r/pulls"),
 		]) {
 			const { answer, ran } = await call(host, command, hook);
@@ -305,13 +305,14 @@ print(json.dumps((yaml.safe_load(open(sys.argv[1])) or {}).get("bash", {}).get("
 			"git push -u origin claude/x",
 			`cd ${checkout} && git push -u origin claude/x; true`,
 			`cd ${checkout} && GIT_TRACE=1 git push -u origin claude/x`,
-			draft(checkout, "repos/{owner}/{repo}/pulls", "-f head=claude/x -f draft=true"),
-			draft(checkout, "repos/{owner}/{repo}/pulls", "-f head=claude/x"),
-			draft(checkout, "repos/{owner}/{repo}/pulls", "-f head=other -F draft=true"),
-			draft(checkout, "repos/{owner}/{repo}/pulls", "-f head=claude/x -F draft=true -H X:y"),
-			draft(checkout, "repos/{owner}/{repo}/pulls", "-f head=claude/x -F draft=true --input f"),
-			draft(checkout, "repos/{owner}/{repo}/pulls", "-f head=claude/x -F draft=true -F body=@.env"),
-			draft(checkout, "repos/{owner}/{repo}/pulls", "-f head=claude/x -F draft=true -F draft=true"),
+			draft(checkout, PLACEHOLDER),
+			draft(checkout, undefined, "-f head=claude/x -f draft=true"),
+			draft(checkout, undefined, "-f head=claude/x"),
+			draft(checkout, undefined, "-f head=other -F draft=true"),
+			draft(checkout, undefined, "-f head=claude/x -F draft=true -H X:y"),
+			draft(checkout, undefined, "-f head=claude/x -F draft=true --input f"),
+			draft(checkout, undefined, "-f head=claude/x -F draft=true -F body=@.env"),
+			draft(checkout, undefined, "-f head=claude/x -F draft=true -F draft=true"),
 			draft(checkout, "repos/z/z/pulls"),
 		]) {
 			assert.equal(await exempt(command), false, `asks: ${command}`);
@@ -354,6 +355,75 @@ print(json.dumps((yaml.safe_load(open(sys.argv[1])) or {}).get("bash", {}).get("
 		const second = await call(host, `cd ${checkout} && git push -u origin claude/y`, hook);
 		assert.deepEqual(second.answer, { result: "ran" }, "the earlier publication fixed no session branch");
 		assert.equal(host.asked.length, 1);
+	}
+
+	// --- The push target since capture ---------------------------------------------------------------------------------
+
+	{
+		const OTHER = "http://local_proxy@127.0.0.1:9/git/Other/Repo";
+		const PROXY = "http://local_proxy@127.0.0.1:9/git/O/R";
+		const push = (checkout, remote = "origin") => `cd ${checkout} && git push -u ${remote} claude/x`;
+		const literal = (checkout) => draft(checkout);
+		// [what changed after capture, the change, the command that must now ask]
+		const cases = [
+			["remote.origin.push", (c) => git(c, "config", "remote.origin.push", "refs/heads/claude/x:refs/heads/main"), push],
+			["remote.origin.pushurl", (c) => git(c, "config", "remote.origin.pushurl", OTHER), push],
+			["remote set-url", (c) => git(c, "remote", "set-url", "origin", OTHER), push],
+			["url.*.pushInsteadOf", (c) => git(c, "config", `url.${OTHER}.pushInsteadOf`, PROXY), push],
+			["url.*.insteadOf", (c) => git(c, "config", `url.${OTHER}.insteadOf`, PROXY), push],
+			["remote.origin.pushurl, literal draft", (c) => git(c, "config", "remote.origin.pushurl", OTHER), literal],
+			["upstream added, placeholder draft", (c) => git(c, "remote", "add", "upstream", OTHER), (c) => draft(c, PLACEHOLDER)],
+		];
+		const wrong = [];
+		for (const [label, change, command] of cases) {
+			const { cwd, checkout, host } = cloudCheckout(`cloud-target-${wrong.length}-${label.replace(/[^a-z]+/giu, "-")}`);
+			const state = new Map();
+			assert.equal(await exemptDelivery(host, state, push(checkout), cwd), true, `${label}: the push is exempt before the change`);
+			change(checkout);
+			if ((await exemptDelivery(host, state, command(checkout), cwd)) !== false) wrong.push(label);
+		}
+
+		{
+			const { cwd, checkout, host } = cloudCheckout("cloud-target-unchanged");
+			const state = new Map();
+			assert.equal(await exemptDelivery(host, state, push(checkout), cwd), true);
+			assert.equal(await exemptDelivery(host, state, literal(checkout), cwd), true, "the literal session slug is exempt while nothing changed");
+			assert.equal(await exemptDelivery(host, state, draft(checkout, "repos/Other/Repo/pulls"), cwd), false, "another repository's slug asks");
+		}
+
+		{
+			// Captured with two remotes: neither is the session remote, so neither delivery is exempt.
+			const { cwd, checkout, host } = cloudCheckout("cloud-target-two-remotes", {
+				remotes: { origin: PROXY, upstream: OTHER },
+				defaults: { origin: "main", upstream: "main" },
+			});
+			const state = new Map();
+			for (const [label, command] of [
+				["two remotes: push to origin", push(checkout)],
+				["two remotes: push to upstream", push(checkout, "upstream")],
+				["two remotes: literal origin draft", literal(checkout)],
+				["two remotes: literal upstream draft", draft(checkout, "repos/Other/Repo/pulls")],
+			]) {
+				if ((await exemptDelivery(host, state, command, cwd)) !== false) wrong.push(label);
+			}
+		}
+
+		{
+			// A git check that fails reads as a changed target: the delivery asks, it never runs unasked.
+			const { cwd, checkout } = cloudCheckout("cloud-target-git-fails");
+			const failing = createNodeHost({
+				cwd,
+				env: { HOME: home, CLAUDE_CODE_REMOTE: "true" },
+				members: {
+					run: async (argv, init) =>
+						argv[0] === "git" && argv[1] === "config"
+							? { exitCode: 128, stdout: "", stderr: "fatal: broken", isTruncated: false }
+							: await createNodeHost().run(argv, init),
+				},
+			});
+			if ((await exemptDelivery(failing, new Map(), push(checkout), cwd)) !== false) wrong.push("a failing git config");
+		}
+		assert.deepEqual(wrong, [], "each of these deliveries asks");
 	}
 
 	{

@@ -13,11 +13,12 @@
  *   the generated `publicationTargets` plus the `gh api` pull-request create and merge calls (the session's only way to
  *   open or merge one). In a cloud session a target the guard cannot place in a repository is judged against every
  *   session checkout: the Bash tool keeps its own `cd` between calls and no event carries it.
- * - `exemptDelivery`: in the cloud only, two exact literal shapes (a push of the session branch, a draft pull request
- *   from it) skip the dialog, never the stale refusal. The session branch is recorded by `sessionCheckout` only after
- *   the text has the shape, so no other publication can fix it.
+ * - `exemptDelivery`: in the cloud only, two exact literal shapes (a push of the session branch to the session remote,
+ *   a draft pull request from it on the session remote's repository, spelled out) skip the dialog, never the stale
+ *   refusal. The session branch is recorded by `sessionCheckout` only after the text has the shape, so no other
+ *   publication can fix it; `sessionRemote` asks while the remote's push target differs from the recorded one.
  */
-import { checkoutRoots, type CloudCheckout, remoteSlug, sessionCheckout } from "./cloud.ts";
+import { checkoutRoots, type CloudCheckout, type CloudRemote, remoteSlug, sessionCheckout, sessionRemote } from "./cloud.ts";
 import type { Host } from "./host.ts";
 import { basename, isAbsolute, setShimContext } from "./node-shims.ts";
 import { type Publication, PUBLISH_TOOLS, publicationTargets } from "./omp/governance.ts";
@@ -218,20 +219,23 @@ export async function publicationStaleRefusal(host: Host, command: string, sessi
 
 // --- Cloud delivery exemption ----------------------------------------------------------------------------------------
 
-type Delivery = { branch: string; check: (checkout: CloudCheckout) => boolean };
+type Delivery = { branch: string; check: (remote: CloudRemote) => boolean };
 
-// `git push`, optionally one `-u`/`--set-upstream`, then exactly `<remote> <branch>`, the remote listed by the checkout.
+// `git push`, optionally one `-u`/`--set-upstream`, then exactly `<remote> <branch>`, where `<remote>` is the session
+// remote.
 function pushShape(args: readonly string[]): Delivery | undefined {
 	const rest = args[0] === "-u" || args[0] === "--set-upstream" ? args.slice(1) : args;
 	if (rest.length !== 2) return undefined;
 	const [remote, branch] = rest;
 	if (remote.startsWith("-") || branch.startsWith("-") || branch.startsWith("+") || branch.includes(":") || branch === "HEAD") return undefined;
-	return { branch, check: (checkout) => checkout.remotes.some((listed) => listed.name === remote) };
+	return { branch, check: (session) => session.name === remote };
 }
 
 const DRAFT_ENDPOINT = /^\/?repos\/([^/]+\/[^/]+)\/pulls$/u;
 
-// `gh api <repos/…/pulls>` with at most one `POST` method and only the draft pull request's field pairs.
+// `gh api <repos/owner/repo/pulls>` with at most one `POST` method and only the draft pull request's field pairs; the
+// slug must be the session remote's. The `{owner}/{repo}` placeholder is resolved by `gh` from settings the session
+// can change, so it is no delivery.
 function draftShape(args: readonly string[]): Delivery | undefined {
 	let repo: string | undefined;
 	let methods = 0;
@@ -269,9 +273,9 @@ function draftShape(args: readonly string[]): Delivery | undefined {
 			return undefined;
 		}
 	}
-	if (repo === undefined || methods > 1 || drafts !== 1 || heads !== 1 || head === undefined || head === "") return undefined;
+	if (repo === undefined || repo === PLACEHOLDER || methods > 1 || drafts !== 1 || heads !== 1 || head === undefined || head === "") return undefined;
 	const slug = repo.toLowerCase();
-	return { branch: head, check: (checkout) => repo === PLACEHOLDER || checkout.remotes.some((remote) => remote.slug === slug) };
+	return { branch: head, check: (session) => session.pushUrl !== undefined && remoteSlug(session.pushUrl) === slug };
 }
 
 // Whether the whole command is a delivery from the cloud session's checkout, which skips the dialog.
@@ -292,5 +296,6 @@ export async function exemptDelivery(host: Host, state: Map<string, CloudCheckou
 	if (current.exitCode !== 0 || current.stdout.trim() !== delivery.branch) return false;
 	const checkout = await sessionCheckout(host, state, dir, sessionCwd);
 	if (checkout === undefined || checkout.branch !== delivery.branch || checkout.root !== real.realPath) return false;
-	return delivery.check(checkout);
+	const remote = await sessionRemote(host, checkout);
+	return remote !== undefined && delivery.check(remote);
 }

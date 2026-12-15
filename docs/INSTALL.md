@@ -79,14 +79,14 @@ A publication aimed at a repository whose recorded acceptance is stale is refuse
 
 ### Delivery without a dialog
 
-Pushing the session's branch and opening a draft pull request is the delivery, so these two commands skip the dialog. Run them from the checkout root, or as `cd <checkout> && …` with an absolute path, in exactly this form:
+Pushing the session's branch and opening a draft pull request is the delivery, so these two commands skip the dialog. Run them only as `cd <absolute checkout> && …`, in exactly this form:
 
 ```sh
 git push -u origin <branch>
-gh api repos/{owner}/{repo}/pulls -X POST -f title=<title> -f body=<body> -f base=<base> -f head=<branch> -F draft=true
+gh api repos/<owner>/<repo>/pulls -X POST -f title=<title> -f body=<body> -f base=<base> -f head=<branch> -F draft=true
 ```
 
-`{owner}/{repo}` may be written as is or spelled out. The branch must be the session's branch: the first branch, other than the default, that a delivery is tried from. Any other push or pull request asks. The stale-acceptance refusal still applies to both. Marking the pull request ready for review, merging, publishing a review and commenting on others' pull requests still need your explicit yes and the shown text.
+`<owner>/<repo>` must be spelled out as the repository `origin` pushes to; the `{owner}/{repo}` placeholder asks, because `gh` resolves it from settings the session can change. The branch must be the session's branch: the first branch, other than the default, that a delivery is tried from. The checkout must have had exactly one remote then, and its push URL must be unchanged since, with no `remote.<name>.push`, `remote.<name>.pushurl`, `url.*.insteadOf` or `url.*.pushInsteadOf` setting. Any other push or pull request asks. The stale-acceptance refusal still applies to both. Marking the pull request ready for review, merging, publishing a review and commenting on others' pull requests still need your explicit yes and the shown text.
 
 Pull requests go through `gh api` REST calls: the cloud's GitHub proxy rejects `gh pr …`, `gh issue …` and GraphQL. Known gaps: [CLAUDE-CODE-COMPATIBILITY.md](CLAUDE-CODE-COMPATIBILITY.md).
 

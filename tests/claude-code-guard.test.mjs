@@ -53,6 +53,13 @@ try {
 	const grep = await refusalOf("Grep", { pattern: "TOKEN", glob: "link" }, scratch, real);
 	assert.ok(grep?.includes("(.env)"), `Grep without path uses the cwd: ${grep}`);
 	assert.equal(await refusalOf("Grep", { pattern: "TOKEN", glob: "link" }, join(scratch, "sub"), real), undefined);
+
+	// rg searches a file named by `path` whatever the glob says, so `path` alone is judged too.
+	const named = await refusalOf("Grep", { pattern: "TOKEN", path: ".env", glob: "*.ts" }, scratch, real);
+	assert.ok(named?.includes("(.env)"), `Grep of a credentials file with a glob is refused: ${named}`);
+	const linked = await refusalOf("Grep", { pattern: "TOKEN", path: "link", glob: "*.ts" }, scratch, real);
+	assert.ok(linked?.includes("(.env)"), `Grep of a link to .env with a glob is refused: ${linked}`);
+	assert.equal(await refusalOf("Grep", { pattern: "TOKEN", path: "sub", glob: "*.ts" }, scratch, real), undefined, "a directory with a glob passes");
 } finally {
 	rmSync(scratch, { recursive: true, force: true });
 }
@@ -294,15 +301,38 @@ try {
 	);
 
 	// OMP's catch: a git that cannot be asked refuses the write.
+	const nodeRun = createNodeHost().run;
 	const broken = createNodeHost({
 		cwd: repo,
 		members: {
-			run: async () => {
-				throw new Error("run failed");
+			run: async (argv, init) => {
+				if (argv.includes("--git-common-dir")) throw new Error("run failed");
+				return await nodeRun(argv, init);
 			},
 		},
 	});
 	await expectDenied(broken, { tool: "Write", file_path: "README.md", content: "x" }, RUNTIME_REASON, "a thrown host.run");
+
+	// Checkouts that cannot be listed refuse every write, and the refusal says why.
+	const unlisted = createNodeHost({
+		cwd: plain,
+		members: {
+			run: async (argv, init) =>
+				argv[0] === "find" ? { exitCode: 1, stdout: "", stderr: "find: boom", isTruncated: false } : await nodeRun(argv, init),
+		},
+	});
+	await expectDenied(
+		unlisted,
+		{ tool: "Write", file_path: join(plain, "notes.md"), content: "x" },
+		/^Flow guard could not judge this Write call, so it was refused before it ran\. .*could not be listed: find: boom\.$/,
+		"checkouts that cannot be listed",
+	);
+	await expectDenied(
+		unlisted,
+		{ tool: "Write", file_path: join(plain, ".flow/runtime/gates.json"), content: "{}" },
+		RUNTIME_REASON,
+		"a runtime write keeps its reason when the checkouts cannot be listed",
+	);
 } finally {
 	rmSync(repos, { recursive: true, force: true });
 }

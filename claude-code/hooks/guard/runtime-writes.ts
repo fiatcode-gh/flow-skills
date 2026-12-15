@@ -10,7 +10,8 @@
  * outside every repository, so the target's directory finds a linked worktree's common dir and the checkouts find a
  * `.flow` linked anywhere, even outside every repository. A git that exits non-zero means that directory is outside
  * git, as OMP's catch reads it; any thrown error refuses, as OMP's outer catch does, and so does a session whose
- * checkouts cannot be listed.
+ * checkouts cannot be listed: a write the other anchors refuse gets that rule's reason, any other one a reason that
+ * says the guard could not judge it.
  *
  * `shellRuntimeRefusal` is v4.2.0's text rule for `Bash`/`Monitor`: the command must not name `.flow/runtime` in any
  * case, with trailing dots, repeated separators, after quote and escape removal, glued to a redirect, option or
@@ -97,12 +98,19 @@ export async function writeRefusal(host: Host, tool: string, input: Record<strin
 	if (field === undefined) return undefined;
 	const target = input[field];
 	if (typeof target !== "string" || !target.trim()) return undefined;
+	let checkouts: string[] = [];
+	let unjudged: string | undefined;
+	try {
+		checkouts = await checkoutRoots(host, cwd);
+	} catch (error) {
+		unjudged = `Flow guard could not judge this ${tool} call, so it was refused before it ran. ${error instanceof Error ? error.message : String(error)}`;
+	}
 	const shim: ShimContext = { home: await host.env("HOME"), realpaths: new Map() };
 	let guards: GitGuard[];
 	let locations: string[];
 	try {
 		const absolute = withShim(shim, () => resolve(cwd, nonFileUrlPath(target) ?? expandToolPath(target)));
-		const anchors = new Set([cwd, await nearestDir(host, absolute), ...(await checkoutRoots(host, cwd))]);
+		const anchors = new Set([cwd, await nearestDir(host, absolute), ...checkouts]);
 		const rules = [];
 		for (const anchor of anchors) rules.push(await anchorRules(host, shim, anchor));
 		guards = rules.map((rule) => rule.guard);
@@ -113,7 +121,7 @@ export async function writeRefusal(host: Host, tool: string, input: Record<strin
 	} catch {
 		return RUNTIME_WRITE_REASON;
 	}
-	return locations.some((path) => guards.some((guard) => isGitPath(guard, path))) ? GIT_WRITE_REASON : undefined;
+	return locations.some((path) => guards.some((guard) => isGitPath(guard, path))) ? GIT_WRITE_REASON : unjudged;
 }
 
 // Words that move the shell into the directory named after them; `-C` is git's and make's.

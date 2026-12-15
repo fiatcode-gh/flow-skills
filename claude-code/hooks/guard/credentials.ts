@@ -16,8 +16,9 @@ const MAX_ROUNDS = 4;
 
 type Judge = (cwd: string) => Hit | undefined;
 
-// The OMP judgement a Claude Code tool call gets, if any: `Read.file_path`; `Grep.path` (default `.`) joined with its
-// `glob`, as the shared case table's OMP adapter composes them; `Bash.command` and `Monitor.command` as shell text.
+// The OMP judgement a Claude Code tool call gets, if any: `Read.file_path`; `Grep.path` (default `.`) alone and joined
+// with its `glob`, as the shared case table's OMP adapter composes them (rg searches a file named by `path` whatever
+// the glob says); `Bash.command` and `Monitor.command` as shell text.
 function judgeOf(tool: string, input: Record<string, unknown>): Judge | undefined {
 	if (tool === "Read" && typeof input.file_path === "string") {
 		const path = input.file_path;
@@ -25,8 +26,9 @@ function judgeOf(tool: string, input: Record<string, unknown>): Judge | undefine
 	}
 	if (tool === "Grep") {
 		const path = typeof input.path === "string" ? input.path : ".";
-		const entry = typeof input.glob === "string" ? `${path}/${input.glob}` : path;
-		return (cwd) => fileHit(grepCredentialsFile(cwd, entry));
+		if (typeof input.glob !== "string") return (cwd) => fileHit(grepCredentialsFile(cwd, path));
+		const entry = `${path}/${input.glob}`;
+		return (cwd) => fileHit(grepCredentialsFile(cwd, path) ?? grepCredentialsFile(cwd, entry));
 	}
 	if ((tool === "Bash" || tool === "Monitor") && typeof input.command === "string") {
 		const command = input.command;

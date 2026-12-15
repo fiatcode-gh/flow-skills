@@ -8,14 +8,18 @@
  * `MAX_CHECKOUTS`, throws: a caller that cannot list them refuses.
  *
  * `sessionCheckout` holds what a cloud session delivers from: the first time a delivery-shaped command is judged in a
- * checkout, its current branch, remotes, their slugs and their default branches are recorded in the caller's module
- * memory, and the entry never changes afterwards. Nothing is recorded while the branch is detached, no remote default
- * can be read, or the branch is a remote's default: the cloud offers no other sign of the session's branch.
+ * checkout, its current branch, remotes, their push URLs and their default branches are recorded in the caller's
+ * module memory, and the entry never changes afterwards. Nothing is recorded while the branch is detached, no remote
+ * default can be read, or the branch is a remote's default: the cloud offers no other sign of the session's branch.
+ *
+ * `sessionRemote` is the remote a delivery may go to: the checkout's only remote at capture, and only while its push
+ * URL is the recorded one and no setting the session can change redirects a push (`remote.<name>.push`,
+ * `remote.<name>.pushurl`, any `url.*.insteadOf` or `url.*.pushInsteadOf`). A git call that fails reads as redirected.
  */
 import type { Host } from "./host.ts";
 import { dirname } from "./node-shims.ts";
 
-export type CloudRemote = { name: string; slug?: string; defaultBranch?: string };
+export type CloudRemote = { name: string; pushUrl?: string; defaultBranch?: string };
 export type CloudCheckout = { root: string; branch: string; remotes: CloudRemote[] };
 
 export const MAX_CHECKOUTS = 16;
@@ -48,7 +52,7 @@ export function remoteSlug(url: string): string | undefined {
 	return `${parts[parts.length - 2]}/${repo}`.toLowerCase();
 }
 
-// The checkout's remotes with their slugs and default branches. A failing `git remote` throws.
+// The checkout's remotes with their push URLs and default branches. A failing `git remote` throws.
 async function remotesOf(host: Host, root: string): Promise<CloudRemote[]> {
 	const listed = await gitAnswer(host, root, ["remote"]);
 	if (listed === undefined) throw new Error(`git remote in ${root} failed`);
@@ -56,9 +60,8 @@ async function remotesOf(host: Host, root: string): Promise<CloudRemote[]> {
 	for (const name of listed.split("\n").map((line) => line.trim())) {
 		if (name === "") continue;
 		const remote: CloudRemote = { name };
-		const url = await gitAnswer(host, root, ["remote", "get-url", name]);
-		const slug = url === undefined ? undefined : remoteSlug(url);
-		if (slug !== undefined) remote.slug = slug;
+		const pushUrl = await gitAnswer(host, root, ["remote", "get-url", "--push", name]);
+		if (pushUrl !== undefined) remote.pushUrl = pushUrl;
 		const head = await gitAnswer(host, root, ["symbolic-ref", "--quiet", "--short", `refs/remotes/${name}/HEAD`]);
 		if (head !== undefined && head.startsWith(`${name}/`) && head.length > name.length + 1) {
 			remote.defaultBranch = head.slice(name.length + 1);
@@ -89,6 +92,33 @@ export async function sessionCheckout(
 	const checkout: CloudCheckout = { root, branch, remotes };
 	state.set(root, checkout);
 	return checkout;
+}
+
+// `git <args>` in `dir`, or undefined when it cannot run, runs out of time or its output was truncated.
+async function gitResult(host: Host, dir: string, args: string[]): Promise<{ exitCode: number; stdout: string } | undefined> {
+	try {
+		const result = await host.run(["git", ...args], { cwd: dir, timeoutMs: GIT_TIMEOUT_MS });
+		return result.isTruncated ? undefined : result;
+	} catch {
+		return undefined;
+	}
+}
+
+// The checkout's only remote at capture while a push to it still goes to its recorded push URL; otherwise undefined.
+export async function sessionRemote(host: Host, checkout: CloudCheckout): Promise<CloudRemote | undefined> {
+	const remote = checkout.remotes.length === 1 ? checkout.remotes[0] : undefined;
+	if (remote?.pushUrl === undefined) return undefined;
+	const current = await gitResult(host, checkout.root, ["remote", "get-url", "--push", remote.name]);
+	if (current?.exitCode !== 0 || current.stdout.trim() !== remote.pushUrl) return undefined;
+	// `git config` exits 1 when nothing matches; 0 means a setting is present, anything else a failure.
+	for (const query of [
+		["--get-all", `remote.${remote.name}.push`],
+		["--get-all", `remote.${remote.name}.pushurl`],
+		["--get-regexp", "^url\\..*\\.(pushinsteadof|insteadof)$"],
+	]) {
+		if ((await gitResult(host, checkout.root, ["config", ...query]))?.exitCode !== 1) return undefined;
+	}
+	return remote;
 }
 
 // The canonical roots of the session's checkouts, sorted and unique.
