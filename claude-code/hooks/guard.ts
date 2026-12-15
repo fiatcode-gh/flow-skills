@@ -11,6 +11,8 @@
  */
 import { credentialsRefusal } from "./guard/credentials.ts";
 import { type Host, hostOf } from "./guard/host.ts";
+import { shellRuntimeRefusal, writeRefusal } from "./guard/runtime-writes.ts";
+import { foreignToolRefusal } from "./guard/tool-inputs.ts";
 
 export const PLUGIN_NAME = "fiatcode";
 // The name the engine serves the registered gate tool under: `mcp__<plugin>__<tool>`.
@@ -33,8 +35,17 @@ const DIALOG_TOOL = "AskUserQuestion";
 async function decideToolCall(host: Host, event: Event, next: Next): Promise<unknown> {
 	const tool = typeof event.tool === "string" ? event.tool : "";
 	if (tool === DIALOG_TOOL) return await next(event);
-	const secret = await credentialsRefusal(host, tool, event, await host.sessionCwd());
+	const cwd = await host.sessionCwd();
+	const secret = await credentialsRefusal(host, tool, event, cwd);
 	if (secret !== undefined) return { deny: secret };
+	const write = await writeRefusal(host, tool, event, cwd);
+	if (write !== undefined) return { deny: write };
+	if ((tool === "Bash" || tool === "Monitor") && typeof event.command === "string") {
+		const runtime = shellRuntimeRefusal(event.command);
+		if (runtime !== undefined) return { deny: runtime };
+	}
+	const foreign = await foreignToolRefusal(host, tool, event, cwd);
+	if (foreign !== undefined) return { deny: foreign };
 	return await next(event);
 }
 

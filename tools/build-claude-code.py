@@ -119,6 +119,70 @@ GUARD_REGIONS: dict[str, tuple[str, str, bool, str, frozenset[str]]] = {
         frozenset({"ExtensionAPI"}),
     ),
 }
+# target -> (source under omp/, header, names): the named top-level declarations of the source, in source order, each
+# with the `//` lines directly above it, and a footer exporting every one of them.
+GUARD_EXTRACTS: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "governance.ts": (
+        "extensions/flow-governance-guard.ts",
+        (
+            'import { basename, dirname, isAbsolute, relative, resolve, sep, homedir, realpathSync } from "../node-shims.ts";\n'
+            'import { expandToolPath, nonFileUrlPath } from "./tool-path.ts";\n'
+            'import { commandStart, expandVars, parseShell, recordAssignments } from "./shell-words.ts";\n'
+        ),
+        (
+            "ToolInput",
+            "GateKind",
+            "GateAction",
+            "Presentation",
+            "ApprovalRecord",
+            "AcceptanceRecord",
+            "ScopeState",
+            "GateState",
+            "GateManifest",
+            "GateTarget",
+            "Publication",
+            "lastStamp",
+            "stamp",
+            "recordedSince",
+            "STATE_RELATIVE_PATH",
+            "PLANNER",
+            "WRITERS",
+            "VERIFIER",
+            "GATE_HEADER",
+            "ACCEPT_ORDER_HINT",
+            "RUNTIME_WRITE_REASON",
+            "GIT_WRITE_REASON",
+            "getString",
+            "gateKind",
+            "gateAction",
+            "GATE_KINDS",
+            "listParam",
+            "approvalTargets",
+            "normalizeManifestValue",
+            "repairDoubleEncodedTaskText",
+            "parseManifest",
+            "recordedArtifactPath",
+            "PUBLISH_TOOLS",
+            "PUBLISH_FALLBACK",
+            "expandDir",
+            "publicationTargets",
+            "hasRuntimeSegment",
+            "isWithin",
+            "canonicalWritePath",
+            "writeLocations",
+            "GitGuard",
+            "isGitPath",
+            "SUMMARY_MAX_CHARS",
+            "summaryError",
+            "APPROVAL_EFFECT",
+        ),
+    ),
+    "evidence.ts": (
+        "extensions/flow-evidence-guard.ts",
+        "",
+        ("CAPSULE_MARKERS", "MARKER_PATTERNS", "missingCapsuleMarkers"),
+    ),
+}
 # patterns.ts: the commands OMP prompts for, from this profile's bash.patterns.
 PATTERNS_PROFILE = "profiles/anthropic/config.yml"
 
@@ -182,6 +246,73 @@ def guard_region(
     return (_banner(source) + header + body + footer).encode("utf-8")
 
 
+_DECLARATION = re.compile(r"(async function|function|const|let|type)\s+([A-Za-z_$][\w$]*)")
+
+
+def declaration_end(lines: list[str], start: int) -> int:
+    """Index of the line ending the declaration at `start`: the first line ending in `;` or equal to `}` whose next
+    non-blank line starts at column 0 with neither `}`, `)` nor `]` (a closer such as `};` belongs to the declaration),
+    or that is the last non-blank line."""
+    for index in range(start, len(lines)):
+        line = lines[index].rstrip("\r\n")
+        if not (line.rstrip().endswith(";") or line == "}"):
+            continue
+        following = next((later for later in lines[index + 1 :] if later.strip()), None)
+        if following is None or not (following[0].isspace() or following[0] in "})]"):
+            return index
+    raise BuildError(f"declaration at line {start + 1} has no end")
+
+
+def guard_extract(omp: Path, source: str, header: str, names: tuple[str, ...]) -> bytes:
+    where = f"omp/{source}"
+    text = (omp / source).read_bytes().decode("utf-8")
+    try:
+        _, _, block = import_block(text)
+    except BuildError as exc:
+        raise BuildError(f"{where}: {exc}") from None
+    lines = text.splitlines(keepends=True)
+    starts: dict[str, list[tuple[int, str]]] = {}
+    for index, line in enumerate(lines):
+        match = _DECLARATION.match(line)
+        if match:
+            starts.setdefault(match.group(2), []).append((index, match.group(1)))
+    spans: list[tuple[int, int, str, str]] = []
+    for name in names:
+        found = starts.get(name, [])
+        if not found:
+            raise BuildError(f"{where}: {name} not found")
+        if len(found) > 1:
+            raise BuildError(f"{where}: {name} declared {len(found)} times")
+        start, keyword = found[0]
+        first = start
+        while first > 0 and lines[first - 1].startswith("//"):
+            first -= 1
+        try:
+            last = declaration_end(lines, start)
+        except BuildError as exc:
+            raise BuildError(f"{where}: {name}: {exc}") from None
+        spans.append((first, last, name, keyword))
+    spans.sort()
+    body = "\n" + "\n".join("".join(lines[first : last + 1]) for first, last, _, _ in spans)
+
+    def used(name: str) -> bool:
+        return re.search(rf"(?<![\w$]){re.escape(name)}(?![\w$])", body) is not None
+
+    header_names = imported_names(header)
+    for name in sorted(header_names):
+        if not used(name):
+            raise BuildError(f"{where}: {name} is not used by the extracted body")
+    unimported = sorted(name for name in imported_names(block) - header_names if used(name))
+    if unimported:
+        raise BuildError(f"{where}: the extracted body uses {', '.join(unimported)}, which the fixed header does not import")
+    values = [name for _, _, name, keyword in spans if keyword != "type"]
+    types = [name for _, _, name, keyword in spans if keyword == "type"]
+    footer = "\nexport {\n" + "".join(f"\t{name},\n" for name in values) + "};\n"
+    if types:
+        footer += "export type {\n" + "".join(f"\t{name},\n" for name in types) + "};\n"
+    return (_banner(source) + header + body + footer).encode("utf-8")
+
+
 def publication_patterns(omp: Path) -> bytes:
     config = yaml.safe_load((omp / PATTERNS_PROFILE).read_bytes()) or {}
     rules = (config.get("bash") or {}).get("patterns") or []
@@ -197,6 +328,8 @@ def guard_files(omp: Path) -> dict[str, bytes]:
     files = {GUARD_DIR + target: (omp / source).read_bytes() for target, source in GUARD_COPIES.items()}
     for target, spec in GUARD_REGIONS.items():
         files[GUARD_DIR + target] = guard_region(omp, *spec)
+    for target, (source, header, names) in GUARD_EXTRACTS.items():
+        files[GUARD_DIR + target] = guard_extract(omp, source, header, names)
     files[GUARD_DIR + "patterns.ts"] = publication_patterns(omp)
     return files
 

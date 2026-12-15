@@ -109,6 +109,34 @@ try:
         result = build(broken)
         assert result.returncode == 1, result.stdout + result.stderr
         assert result.stdout == f"{CREDENTIALS}: {message}\n", result.stdout
+
+    # The governance and evidence regions are named declarations: each listed name must be declared exactly once.
+    GOVERNANCE = "omp/extensions/flow-governance-guard.ts"
+    # A multi-line declaration keeps its column-0 closer (`};`), and what follows it is not swallowed.
+    shaped = fresh_copy()
+    copies.append(shaped)
+    replace_once(
+        shaped / GOVERNANCE,
+        "type ApprovalRecord = {\n",
+        "type ApprovalRecord = {\n\tnested: {\n\t\tdepth: number;\n\t};\n",
+    )
+    result = build(shaped)
+    assert result.returncode == 0, result.stdout + result.stderr
+    generated = (shaped / "claude-code/hooks/guard/omp/governance.ts").read_text(encoding="utf-8")
+    assert (
+        "type ApprovalRecord = {\n\tnested: {\n\t\tdepth: number;\n\t};\n\tpath: string;\n\tsha256: string;\n\tapprovedAt: string;\n};\n\ntype AcceptanceRecord"
+        in generated
+    ), generated[:1200]
+    for old, new, message in [
+        ("function hasRuntimeSegment(", "function hasRuntimeSegments(", "hasRuntimeSegment not found"),
+        ('const PLANNER = "flow-planner";\n', 'const PLANNER = "flow-planner";\nconst PLANNER = "flow-planner";\n', "PLANNER declared 2 times"),
+    ]:
+        broken = fresh_copy()
+        copies.append(broken)
+        replace_once(broken / GOVERNANCE, old, new)
+        result = build(broken)
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert result.stdout == f"{GOVERNANCE}: {message}\n", result.stdout
 finally:
     for root in copies:
         shutil.rmtree(root, ignore_errors=True)
