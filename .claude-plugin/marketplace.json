@@ -1,0 +1,13 @@
+{
+  "name": "flow-skills",
+  "owner": {
+    "name": "fiatcode"
+  },
+  "plugins": [
+    {
+      "name": "fiatcode",
+      "source": "./claude-code",
+      "description": "Flow: contract-first planning, TDD execution, review and gated integration for Claude Code on the web."
+    }
+  ]
+}

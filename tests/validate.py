@@ -621,10 +621,60 @@ else:
         if marker not in _wtext: err(f'docs/WINDOWS.md: missing marker: {marker}')
 if not (ROOT/'docs/decisions/windows-support.md').exists(): err('docs/decisions/windows-support.md: missing')
 
+# Claude Code port: claude-code/ is generated from omp/ by tools/build-claude-code.py (agent frontmatter and the
+# manifests are hand-written). The generator's --check proves the tree is current and free of OMP mechanics.
+CC=ROOT/'claude-code'
+build=subprocess.run([sys.executable,'tools/build-claude-code.py','--check'],cwd=ROOT,capture_output=True,text=True)
+build_lines=[l for l in (build.stdout+build.stderr).splitlines() if l.strip()]
+for line in build_lines: err(f'claude-code: {line}')
+if build.returncode!=0 and not build_lines: err(f'claude-code: tools/build-claude-code.py --check exited {build.returncode} without output')
+# Verbatim port files are byte copies of their OMP source.
+for path in ['skills/flow-tdd/SKILL.md','skills/ui-design/SKILL.md','skills/flow-external-session/references/planning-handoff.schema.json','skills/flow-external-session/scripts/validate-planning-handoff.py']:
+    src,dst=ROOT/'omp'/path,CC/path
+    if not dst.exists() or src.read_bytes()!=dst.read_bytes(): err(f'claude-code/{path}: must be a byte copy of omp/{path}')
+LANES={'flow-cor-reviewer':'review_aux','flow-sec-reviewer':'review_aux','flow-mechanical':'smol'}
+cc_agents={p.stem:p for p in (CC/'agents').glob('*.md')}
+if set(cc_agents)!=expected_agents|set(LANES): err(f'claude-code/agents: agent set mismatch: {sorted(set(cc_agents)^(expected_agents|set(LANES)))}')
+cc_roles=yaml.safe_load((ROOT/'omp/profiles/anthropic/config.yml').read_text()).get('modelRoles',{})
+def cc_model(role):
+    model,_,effort=cc_roles.get(role,'').removeprefix('anthropic/').rpartition(':')
+    return model,effort
+cc_expected={p.stem:cc_model(str(frontmatter(p)[0].get('model','')).removeprefix('@')) for p in agents}|{n:cc_model(r) for n,r in LANES.items()}
+READ_ONLY_TOOLS='Read, Grep, Glob, Bash'
+READ_ONLY_AGENTS={'flow-acceptance-reviewer','flow-ttc-reviewer','flow-craft-reviewer','flow-audit-code-health','flow-audit-docs','flow-audit-tests','flow-evidence-verifier','flow-cor-reviewer','flow-sec-reviewer'}
+for name,p in sorted(cc_agents.items()):
+    fm,_=frontmatter(p)
+    if fm.get('name')!=name: err(f'{rel(p)}: name must be {name!r}, got {fm.get("name")!r}')
+    if name in cc_expected and (fm.get('model'),fm.get('effort'))!=cc_expected[name]:
+        err(f'{rel(p)}: model/effort must be {cc_expected[name]} from omp/profiles/anthropic/config.yml, got {(fm.get("model"),fm.get("effort"))}')
+    if name in READ_ONLY_AGENTS and fm.get('tools')!=READ_ONLY_TOOLS: err(f'{rel(p)}: read-only agent needs tools exactly {READ_ONLY_TOOLS!r}, got {fm.get("tools")!r}')
+    if name in {'flow-plan-executor','flow-mechanical'} and fm.get('disallowedTools')!='Agent': err(f'{rel(p)}: needs disallowedTools: Agent, got {fm.get("disallowedTools")!r}')
+# The lanes the preamble names must be routed by the port skills.
+for path,names in [('skills/flow-execution/SKILL.md',['Explore','flow-mechanical']),('skills/flow-review/SKILL.md',['flow-cor-reviewer','flow-sec-reviewer'])]:
+    text=(CC/path).read_text() if (CC/path).exists() else ''
+    for name in names:
+        if name not in text: err(f'claude-code/{path}: lane {name} not routed')
+cc_version=(ROOT/'VERSION').read_text().strip() if (ROOT/'VERSION').exists() else None
+try:
+    plugin=json.loads((CC/'.claude-plugin/plugin.json').read_text())
+    if plugin.get('name')!='fiatcode': err(f'claude-code/.claude-plugin/plugin.json: name must be "fiatcode", got {plugin.get("name")!r}')
+    if plugin.get('version')!=cc_version: err(f'claude-code/.claude-plugin/plugin.json: version must equal VERSION {cc_version!r}, got {plugin.get("version")!r}')
+except (OSError,ValueError) as e: err(f'claude-code/.claude-plugin/plugin.json: unreadable ({e})')
+try:
+    market=json.loads((ROOT/'.claude-plugin/marketplace.json').read_text())
+    market_plugins=[(p.get('name'),p.get('source')) for p in market.get('plugins',[])]
+    if market.get('name')!='flow-skills': err(f'.claude-plugin/marketplace.json: name must be "flow-skills", got {market.get("name")!r}')
+    if market_plugins!=[('fiatcode','./claude-code')]: err(f'.claude-plugin/marketplace.json: must list exactly plugin "fiatcode" from "./claude-code", got {market_plugins}')
+except (OSError,ValueError,AttributeError) as e: err(f'.claude-plugin/marketplace.json: unreadable ({e})')
+# The notes skills are not ported: the notes space is out of scope in cloud sessions.
+for p in CC.rglob('*') if CC.exists() else []:
+    if 'notes-' in rel(p): err(f'{rel(p)}: notes files are not part of the Claude Code port')
+
 # Every file that loads into a session (skills, their references, agents, rules, AGENTS.md)
 # has a byte cap; growth needs a deliberate cap change.
 budget=json.loads((ROOT/'tests/doctrine-budget.json').read_text())
 loaded={rel(p) for p in skills+agents+rules+list((ROOT/'omp/skills').glob('*/references/*.md'))}|{'omp/AGENTS.md'}
+loaded|={rel(p) for p in list(CC.glob('skills/**/SKILL.md'))+list(CC.glob('skills/*/references/*.md'))+list(CC.glob('agents/*.md'))}
 for path in sorted(loaded-budget.keys()):
     err(f'tests/doctrine-budget.json: no size cap for {path}')
 for path in sorted(budget.keys()-loaded):

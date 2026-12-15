@@ -1,0 +1,10 @@
+{
+  "name": "fiatcode",
+  "version": "6.1.0",
+  "description": "Flow: contract-first planning, TDD execution, review and gated integration for Claude Code on the web.",
+  "author": {
+    "name": "fiatcode"
+  },
+  "repository": "https://github.com/fiatcode-gh/flow-skills",
+  "license": "MIT"
+}
