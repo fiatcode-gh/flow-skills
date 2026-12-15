@@ -6,6 +6,11 @@
  * inside a repository has that checkout alone. Otherwise every directory up to three levels below the cwd holding a
  * `.git` is a checkout when git names it as its own top level. Output that was truncated or failed, or more than
  * `MAX_CHECKOUTS`, throws: a caller that cannot list them refuses.
+ *
+ * `sessionCheckout` holds what a cloud session delivers from: the first time a delivery-shaped command is judged in a
+ * checkout, its current branch, remotes, their slugs and their default branches are recorded in the caller's module
+ * memory, and the entry never changes afterwards. Nothing is recorded while the branch is detached, no remote default
+ * can be read, or the branch is a remote's default: the cloud offers no other sign of the session's branch.
  */
 import type { Host } from "./host.ts";
 import { dirname } from "./node-shims.ts";
@@ -25,6 +30,65 @@ async function toplevel(host: Host, dir: string): Promise<string | undefined> {
 	const real = (await host.stat(result.stdout.trimEnd()))?.realPath;
 	if (real === undefined) throw new Error(`git rev-parse --show-toplevel in ${dir} named a path that leads nowhere`);
 	return real;
+}
+
+// A git child's trimmed answer, or undefined when it exits non-zero. Truncated output throws.
+async function gitAnswer(host: Host, dir: string, args: string[]): Promise<string | undefined> {
+	const result = await host.run(["git", ...args], { cwd: dir, timeoutMs: GIT_TIMEOUT_MS });
+	if (result.isTruncated) throw new Error(`git ${args.join(" ")} in ${dir}: output was truncated`);
+	return result.exitCode === 0 ? result.stdout.trim() : undefined;
+}
+
+// The remote URL's last two path parts split on "/" or ":", ".git" removed, lowercased: "owner/repo".
+export function remoteSlug(url: string): string | undefined {
+	const parts = url.split(/[/:]/u).filter((part) => part !== "");
+	if (parts.length < 2) return undefined;
+	const repo = parts[parts.length - 1].replace(/\.git$/u, "");
+	if (repo === "") return undefined;
+	return `${parts[parts.length - 2]}/${repo}`.toLowerCase();
+}
+
+// The checkout's remotes with their slugs and default branches. A failing `git remote` throws.
+async function remotesOf(host: Host, root: string): Promise<CloudRemote[]> {
+	const listed = await gitAnswer(host, root, ["remote"]);
+	if (listed === undefined) throw new Error(`git remote in ${root} failed`);
+	const remotes: CloudRemote[] = [];
+	for (const name of listed.split("\n").map((line) => line.trim())) {
+		if (name === "") continue;
+		const remote: CloudRemote = { name };
+		const url = await gitAnswer(host, root, ["remote", "get-url", name]);
+		const slug = url === undefined ? undefined : remoteSlug(url);
+		if (slug !== undefined) remote.slug = slug;
+		const head = await gitAnswer(host, root, ["symbolic-ref", "--quiet", "--short", `refs/remotes/${name}/HEAD`]);
+		if (head !== undefined && head.startsWith(`${name}/`) && head.length > name.length + 1) {
+			remote.defaultBranch = head.slice(name.length + 1);
+		}
+		remotes.push(remote);
+	}
+	return remotes;
+}
+
+// The cloud session's checkout holding `dir`, recorded in `state` the first time it is asked for; undefined outside the
+// cloud, outside the session's checkouts, and while nothing may be recorded.
+export async function sessionCheckout(
+	host: Host,
+	state: Map<string, CloudCheckout>,
+	dir: string,
+	sessionCwd: string,
+): Promise<CloudCheckout | undefined> {
+	if ((await host.env("CLAUDE_CODE_REMOTE")) !== "true") return undefined;
+	const root = await toplevel(host, dir);
+	if (root === undefined || !(await checkoutRoots(host, sessionCwd)).includes(root)) return undefined;
+	const recorded = state.get(root);
+	if (recorded !== undefined) return recorded;
+	const branch = await gitAnswer(host, root, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+	if (branch === undefined || branch === "") return undefined;
+	const remotes = await remotesOf(host, root);
+	const defaults = remotes.flatMap((remote) => (remote.defaultBranch === undefined ? [] : [remote.defaultBranch]));
+	if (defaults.length === 0 || defaults.includes(branch)) return undefined;
+	const checkout: CloudCheckout = { root, branch, remotes };
+	state.set(root, checkout);
+	return checkout;
 }
 
 // The canonical roots of the session's checkouts, sorted and unique.

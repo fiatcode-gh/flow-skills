@@ -17,6 +17,7 @@ node --no-warnings tests/claude-code-context.test.mjs
 node --no-warnings --experimental-strip-types tests/claude-code-shims.test.mjs
 node --no-warnings --experimental-strip-types tests/claude-code-guard.test.mjs
 node --no-warnings --experimental-strip-types tests/claude-code-gate.test.mjs
+node --no-warnings --experimental-strip-types tests/claude-code-publication.test.mjs
 # OMP loads the extensions under Bun and the guard modules load there too, so run them there when it is available.
 if command -v bun >/dev/null 2>&1; then
   bun tests/ai-memory.test.mjs
@@ -29,6 +30,7 @@ if command -v bun >/dev/null 2>&1; then
   bun tests/claude-code-shims.test.mjs
   bun tests/claude-code-guard.test.mjs
   bun tests/claude-code-gate.test.mjs
+  bun tests/claude-code-publication.test.mjs
 else
   printf '%s\n' 'skip: bun not on PATH; the extension and guard tests ran under Node only'
 fi

@@ -244,6 +244,71 @@ describe("dispatch", () => {
 	});
 });
 
+// A session at /work/app outside any repository and with no checkouts below it, on Linux at the pinned version; with
+// `broken`, every child process fails to start.
+function plainWorld(on: Parameters<Parameters<typeof test>[1]>[1], env: Record<string, string> = { HOME: "/home/u" }, broken = false): void {
+	on("session.cwd", () => ({ value: "/work/app" }));
+	on("session.info", () => ({ value: { transcriptPath: "", platform: "linux" } }));
+	on("session.version", () => ({ value: { version: "2.1.347", base: "2.1.347" } }));
+	mock.env(on, env);
+	on("fs.stat", ($, e) =>
+		e.path === "/work/app" ? { value: { kind: "dir", size: 0, mtimeMs: 0, isLink: false, realPath: "/work/app" } } : { deny: ENOENT },
+	);
+	on("fs.exists", ($, e) => ({ value: e.path === "/work/app" }));
+	on("process.run", ($, e) => {
+		if (broken) return { deny: "process.run is broken" };
+		if (e.argv[0] === "find") {
+			return { value: { exitCode: 0, stdout: "", stderr: "", isStdoutTruncated: false, isStderrTruncated: false } };
+		}
+		return OUTSIDE_GIT;
+	});
+}
+
+describe("publication", () => {
+	test("a push answered Approve runs", async ($, on) => {
+		plainWorld(on);
+		const questions = dialog(on, "Approve");
+		const answer = await $.tool.call({ tool: "Bash", command: "git push origin other" });
+		expect(answer.result).toBe("ran");
+		expect(questions).toHaveLength(1);
+		expect(questions[0]).toContain("Flow publication: run this command once?");
+	});
+
+	test("a push answered Refuse is denied", async ($, on) => {
+		plainWorld(on);
+		const questions = dialog(on, "Refuse");
+		const answer = await $.tool.call({ tool: "Bash", command: "git push origin other" });
+		expect(answer.deny).toBe("Flow publication refused by the user; the command did not run.");
+		expect(questions).toHaveLength(1);
+	});
+
+	test("a dismissed dialog denies the push", async ($, on) => {
+		plainWorld(on);
+		const questions = dialog(on, { deny: "dismissed" });
+		const answer = await $.tool.call({ tool: "Bash", command: "git push origin other" });
+		expect(answer.deny).toBe("Flow publication refused by the user; the command did not run.");
+		expect(questions).toHaveLength(1);
+	});
+
+	test("two pushes in one command raise one dialog", async ($, on) => {
+		plainWorld(on);
+		const questions = dialog(on, "Approve");
+		const answer = await $.tool.call({ tool: "Bash", command: "git push a b; git push c d" });
+		expect(answer.result).toBe("ran");
+		expect(questions).toHaveLength(1);
+		expect(questions[0]).toContain("Publishes: git push a b\nPublishes: git push c d");
+	});
+
+	test("a check that throws denies through .catch", async ($, on) => {
+		// In the cloud a push the guard cannot place is judged against the session checkouts, whose listing fails here.
+		plainWorld(on, { HOME: "/home/u", CLAUDE_CODE_REMOTE: "true" }, true);
+		const questions = dialog(on, "Approve");
+		const answer = await $.tool.call({ tool: "Bash", command: "git push origin other" });
+		expect(answer.deny).toContain("Flow guard failed closed");
+		expect(questions).toHaveLength(0);
+	});
+});
+
 describe("pass-through", () => {
 	test("AskUserQuestion reaches the dialog untouched", async ($, on) => {
 		const seen: unknown[] = [];
