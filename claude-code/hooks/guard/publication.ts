@@ -18,7 +18,7 @@
  *   refusal. The session branch is recorded by `sessionCheckout` only after the text has the shape, so no other
  *   publication can fix it; `sessionRemote` asks while the remote's push target differs from the recorded one.
  */
-import { checkoutRoots, type CloudCheckout, type CloudRemote, remoteSlug, sessionCheckout, sessionRemote } from "./cloud.ts";
+import { checkoutRoots, type CloudCheckout, type CloudRemote, onlyPushUrl, remoteSlug, sessionCheckout, sessionRemote } from "./cloud.ts";
 import type { Host } from "./host.ts";
 import { basename, isAbsolute, setShimContext } from "./node-shims.ts";
 import { type Publication, PUBLISH_TOOLS, publicationTargets } from "./omp/governance.ts";
@@ -275,7 +275,13 @@ function draftShape(args: readonly string[]): Delivery | undefined {
 	}
 	if (repo === undefined || repo === PLACEHOLDER || methods > 1 || drafts !== 1 || heads !== 1 || head === undefined || head === "") return undefined;
 	const slug = repo.toLowerCase();
-	return { branch: head, check: (session) => session.pushUrl !== undefined && remoteSlug(session.pushUrl) === slug };
+	return {
+		branch: head,
+		check: (session) => {
+			const url = onlyPushUrl(session);
+			return url !== undefined && remoteSlug(url) === slug;
+		},
+	};
 }
 
 // Whether the whole command is a delivery from the cloud session's checkout, which skips the dialog.

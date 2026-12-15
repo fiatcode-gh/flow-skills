@@ -29,6 +29,11 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "claude-code-publication.")));
 const home = join(scratch, "home");
 mkdirSync(home);
+// The user's own git config must not change what the exemption sees: every git run here, the guard's included,
+// reads an empty global config and no system config.
+process.env.GIT_CONFIG_GLOBAL = join(home, ".gitconfig");
+process.env.GIT_CONFIG_NOSYSTEM = "1";
+writeFileSync(process.env.GIT_CONFIG_GLOBAL, "");
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
@@ -276,7 +281,7 @@ print(json.dumps((yaml.safe_load(open(sys.argv[1])) or {}).get("bash", {}).get("
 		assert.deepEqual(await sessionCheckout(host, state, checkout, cwd), {
 			root: checkout,
 			branch: "claude/x",
-			remotes: [{ name: "origin", pushUrl: "http://local_proxy@127.0.0.1:9/git/O/R", defaultBranch: "main" }],
+			remotes: [{ name: "origin", pushUrls: ["http://local_proxy@127.0.0.1:9/git/O/R"], defaultBranch: "main" }],
 		});
 		assert.equal(await sessionCheckout(createNodeHost({ cwd, env: { HOME: home } }), new Map(), checkout, cwd), undefined, "cloud only");
 
@@ -371,6 +376,8 @@ print(json.dumps((yaml.safe_load(open(sys.argv[1])) or {}).get("bash", {}).get("
 			["remote set-url", (c) => git(c, "remote", "set-url", "origin", OTHER), push],
 			["url.*.pushInsteadOf", (c) => git(c, "config", `url.${OTHER}.pushInsteadOf`, PROXY), push],
 			["url.*.insteadOf", (c) => git(c, "config", `url.${OTHER}.insteadOf`, PROXY), push],
+			["config --add remote.origin.url", (c) => git(c, "config", "--add", "remote.origin.url", OTHER), push],
+			["remote set-url --add", (c) => git(c, "remote", "set-url", "--add", "origin", OTHER), push],
 			["remote.origin.pushurl, literal draft", (c) => git(c, "config", "remote.origin.pushurl", OTHER), literal],
 			["upstream added, placeholder draft", (c) => git(c, "remote", "add", "upstream", OTHER), (c) => draft(c, PLACEHOLDER)],
 		];
@@ -406,6 +413,15 @@ print(json.dumps((yaml.safe_load(open(sys.argv[1])) or {}).get("bash", {}).get("
 			]) {
 				if ((await exemptDelivery(host, state, command, cwd)) !== false) wrong.push(label);
 			}
+		}
+
+		{
+			// A remote that already had two URLs at capture pushes to both: neither delivery is exempt.
+			const { cwd, checkout, host } = cloudCheckout("cloud-target-two-urls");
+			git(checkout, "remote", "set-url", "--add", "origin", OTHER);
+			const state = new Map();
+			if ((await exemptDelivery(host, state, push(checkout), cwd)) !== false) wrong.push("two URLs at capture: push");
+			if ((await exemptDelivery(host, state, literal(checkout), cwd)) !== false) wrong.push("two URLs at capture: literal draft");
 		}
 
 		{

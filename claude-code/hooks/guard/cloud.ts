@@ -13,13 +13,14 @@
  * default can be read, or the branch is a remote's default: the cloud offers no other sign of the session's branch.
  *
  * `sessionRemote` is the remote a delivery may go to: the checkout's only remote at capture, and only while its push
- * URL is the recorded one and no setting the session can change redirects a push (`remote.<name>.push`,
+ * URLs (`git remote get-url --push --all`, which a push uses every one of) are still exactly the recorded list, that
+ * list is one URL, and no setting the session can change redirects a push (`remote.<name>.push`,
  * `remote.<name>.pushurl`, any `url.*.insteadOf` or `url.*.pushInsteadOf`). A git call that fails reads as redirected.
  */
 import type { Host } from "./host.ts";
 import { dirname } from "./node-shims.ts";
 
-export type CloudRemote = { name: string; pushUrl?: string; defaultBranch?: string };
+export type CloudRemote = { name: string; pushUrls?: string[]; defaultBranch?: string };
 export type CloudCheckout = { root: string; branch: string; remotes: CloudRemote[] };
 
 export const MAX_CHECKOUTS = 16;
@@ -60,8 +61,8 @@ async function remotesOf(host: Host, root: string): Promise<CloudRemote[]> {
 	for (const name of listed.split("\n").map((line) => line.trim())) {
 		if (name === "") continue;
 		const remote: CloudRemote = { name };
-		const pushUrl = await gitAnswer(host, root, ["remote", "get-url", "--push", name]);
-		if (pushUrl !== undefined) remote.pushUrl = pushUrl;
+		const pushUrls = await gitAnswer(host, root, ["remote", "get-url", "--push", "--all", name]);
+		if (pushUrls !== undefined) remote.pushUrls = pushUrls.split("\n");
 		const head = await gitAnswer(host, root, ["symbolic-ref", "--quiet", "--short", `refs/remotes/${name}/HEAD`]);
 		if (head !== undefined && head.startsWith(`${name}/`) && head.length > name.length + 1) {
 			remote.defaultBranch = head.slice(name.length + 1);
@@ -104,12 +105,19 @@ async function gitResult(host: Host, dir: string, args: string[]): Promise<{ exi
 	}
 }
 
-// The checkout's only remote at capture while a push to it still goes to its recorded push URL; otherwise undefined.
+// The push URL of a remote with exactly one, or undefined.
+export function onlyPushUrl(remote: CloudRemote): string | undefined {
+	return remote.pushUrls?.length === 1 ? remote.pushUrls[0] : undefined;
+}
+
+// The checkout's only remote at capture while a push to it still goes to its one recorded push URL alone; otherwise
+// undefined.
 export async function sessionRemote(host: Host, checkout: CloudCheckout): Promise<CloudRemote | undefined> {
 	const remote = checkout.remotes.length === 1 ? checkout.remotes[0] : undefined;
-	if (remote?.pushUrl === undefined) return undefined;
-	const current = await gitResult(host, checkout.root, ["remote", "get-url", "--push", remote.name]);
-	if (current?.exitCode !== 0 || current.stdout.trim() !== remote.pushUrl) return undefined;
+	const recorded = remote === undefined ? undefined : onlyPushUrl(remote);
+	if (remote === undefined || recorded === undefined) return undefined;
+	const current = await gitResult(host, checkout.root, ["remote", "get-url", "--push", "--all", remote.name]);
+	if (current?.exitCode !== 0 || current.stdout.trim() !== recorded) return undefined;
 	// `git config` exits 1 when nothing matches; 0 means a setting is present, anything else a failure.
 	for (const query of [
 		["--get-all", `remote.${remote.name}.push`],
