@@ -55,3 +55,4 @@ A changed commit SHA triggers targeted revalidation, not automatic rejection or 
 - The table above names what each port file mirrors.
 - When the exclude command in `flow-handoff.md` changes, prove it again with fish in a temporary git repository: fresh clone, missing trailing newline, linked worktree, outside a repository.
 - OMP-only execution mechanics do not require a mirror in `open-webui/`.
+- After changing doctrine or guards in `omp/`, run `uv run --with pyyaml python tools/build-claude-code.py` and commit the regenerated `claude-code/` in the same change. `tests/validate.py` fails when the committed build is stale.

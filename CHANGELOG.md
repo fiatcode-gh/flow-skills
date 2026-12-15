@@ -2,6 +2,19 @@
 
 Versions follow SemVer as described in the Versioning section of `docs/REFERENCE.md`.
 
+## 6.2.0 — 2026-12-15
+
+Flow runs in Claude Code on the web again, as a plugin you add from claude.ai. Nothing you already installed needs to change.
+
+### Added
+- Flow for Claude Code on the web (cloud sessions): on claude.ai, add the marketplace `fiatcode-gh/flow-skills` and the plugin `fiatcode`. It brings the Flow skills, the Flow agents, and the always-on Flow rules into every session and every subagent. See `docs/INSTALL.md`.
+- The plugin enforces Flow in code, as OMP does:
+  - a planner, writer or evidence verifier, or a finished writer you resume, is refused without a current approval;
+  - approvals are kept in a record that only `flow_gate` writes, and only after a dialog that you answer with `Approve`;
+  - reading a credentials file, by file tool or shell, is refused;
+  - every publication command asks you first, and a push, a pull request or a merge is refused while the repository's recorded acceptance is stale. Pushing the session branch and opening a draft pull request is the delivery and does not ask.
+- Local Claude Code (CLI, IDE, desktop) is not supported. Known gaps are listed in `docs/CLAUDE-CODE-COMPATIBILITY.md`.
+
 ## 6.1.0 — 2026-12-11
 
 Flow closes the doctrine gaps behind the slips that recurred on the 2026-12-10 field-trial audit, and the one break that printed a stored key. It also fixes the guard defects the same audit found.

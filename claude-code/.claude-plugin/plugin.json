@@ -1,6 +1,6 @@
 {
   "name": "fiatcode",
-  "version": "6.1.0",
+  "version": "6.2.0",
   "description": "Flow: contract-first planning, TDD execution, review and gated integration for Claude Code on the web.",
   "author": {
     "name": "fiatcode"

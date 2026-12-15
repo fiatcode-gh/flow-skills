@@ -2,7 +2,7 @@
 
 ## Boundary
 
-`flow-skills` is OMP-native: `omp/` is the canonical doctrine and `open-webui/` is a port of it for design, planning and review (`docs/EXTERNAL-INTEROP.md`). `docs/PORTING.md` tells an agent how to port Flow to another harness. It may borrow content principles from the old multi-harness `ai-stack`, but OMP runtime must not depend on an `ai-stack` checkout.
+`flow-skills` is OMP-native: `omp/` is the canonical doctrine, `open-webui/` is a port of it for design, planning and review (`docs/EXTERNAL-INTEROP.md`), and `claude-code/` is a Claude Code on the web plugin that `tools/build-claude-code.py` generates from it (`docs/CLAUDE-CODE-COMPATIBILITY.md`). `docs/PORTING.md` tells an agent how to port Flow to another harness. It may borrow content principles from the old multi-harness `ai-stack`, but OMP runtime must not depend on an `ai-stack` checkout.
 
 Native surfaces:
 

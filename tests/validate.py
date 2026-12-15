@@ -621,6 +621,13 @@ else:
         if marker not in _wtext: err(f'docs/WINDOWS.md: missing marker: {marker}')
 if not (ROOT/'docs/decisions/windows-support.md').exists(): err('docs/decisions/windows-support.md: missing')
 
+# The Claude Code on the web port is documented where readers look.
+# The marketplace in backticks, as the install route names it (the clone URL alone does not count).
+for marker in ['`fiatcode-gh/flow-skills`','docs/INSTALL.md']:
+    if marker not in _readme: err(f'README.md: missing Claude Code marker: {marker}')
+for doc in ['docs/CLAUDE-CODE-COMPATIBILITY.md','docs/decisions/claude-code-web-port.md']:
+    if not (ROOT/doc).exists(): err(f'{doc}: missing')
+
 # Claude Code port: claude-code/ is generated from omp/ by tools/build-claude-code.py (agent frontmatter and the
 # manifests are hand-written). The generator's --check proves the tree is current and free of OMP mechanics.
 CC=ROOT/'claude-code'

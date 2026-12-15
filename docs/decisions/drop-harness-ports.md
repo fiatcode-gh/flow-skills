@@ -24,3 +24,7 @@ The author works only in OMP, plus Open WebUI for planning. The Claude Code and 
 
 - The old `runtimeShell` guard cases only pinned what the ports refused beyond OMP. They are gone from the tree; `PORTING.md` points at the `v4.2.0` copy.
 - If 5.0.0 is tagged separately, it also ships both ports. `v4.2.0` stays correct as the reference, just older.
+
+## Later
+
+- 2026-12-15: Claude Code returns in 6.2.0, for Claude Code on the web only, generated from `omp/`. See [claude-code-web-port.md](claude-code-web-port.md).

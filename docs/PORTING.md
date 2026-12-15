@@ -2,7 +2,7 @@
 
 This guide is for an agent asked to bring Flow into a user's harness other than OMP. OMP is the source: `omp/` holds the doctrine and the code that enforces it. A port translates harness mechanics only: how skills load, how subagents run, how an approval is recorded and enforced, how risky tool calls are stopped. Flow's rules stay as they are. A rule that exists in a port but not in OMP is a bug.
 
-Two finished ports, for Claude Code and OpenCode, live at tag `v4.2.0` (see [Reference ports](#reference-ports)). If the user's harness is one of those, start from that port instead of from scratch.
+The Claude Code on the web port lives in `claude-code/`, generated from `omp/` by `tools/build-claude-code.py` (see [The Claude Code web port](#the-claude-code-web-port)). Tag `v4.2.0` remains the reference for local Claude Code and for OpenCode (see [Reference ports](#reference-ports)). If the user's harness is one of those, start from that port instead of from scratch.
 
 ## 1. What carries over
 
@@ -61,8 +61,8 @@ What the two ports learned:
 - **Cover every tool, not a list of dangerous ones.** A new harness tool otherwise starts unguarded. Refuse a tool that runs code the guard cannot read, and judge other tools' string inputs as paths.
 - **Shell text is matched as text.** Match both the path parts and the plain substring, after removing quotes and escapes; either alone misses real spellings.
 - **Check what the prompt shows.** A harness may show only a short action text. Put every scope, kind and artifact path in it, or a different file under the same scope reads the same.
-- **Auto-approve modes answer the prompt for the user.** A client flag or setting that accepts every prompt records approvals nobody gave. Detect it, or list it as a known miss.
-- **Hook output may be cut.** One harness kept only about 2 KB of session-start output. Print a short core that points at the full instructions by absolute path.
+- **Auto-approve modes answer the prompt for the user.** A client flag or setting that accepts every prompt records approvals nobody gave. Use a prompt no mode answers (the Claude Code web port uses a dialog, not the permission prompt, which Auto settles), detect the mode, or list it as a known miss.
+- **Hook output may be cut.** One harness kept only about 2 KB of session-start output; check the current limit (Claude Code now keeps 10,000 characters per hook). When it is small, print a short core that points at the full instructions by absolute path.
 - **A model of the host is not the host.** The first acceptance passed on tests driven through a hand-written model of the harness. An independent review, a live session and the Windows CI job each found defects the model hid. Live and cross-platform checks are part of acceptance for a guard.
 - **Write down the known misses.** List what the guard does not catch, as `docs/OMP-COMPATIBILITY.md` does for OMP.
 
@@ -79,6 +79,25 @@ What the two ports learned:
   4. Ask for `git push`. Expect a prompt.
 
   Repeat the session on every operating system the port claims.
+
+## The Claude Code web port
+
+`claude-code/` is the plugin `fiatcode` for Claude Code on the web, and `.claude-plugin/marketplace.json` makes this repository its marketplace. Its skills, agent bodies and always-on files under `claude-code/context/` are generated; its manifests, agent frontmatter, hooks and guard (`hooks/guard.ts`, `hooks/guard/`) are hand-written, with OMP's pure guard logic generated into `hooks/guard/omp/`. The mechanics map and the known misses are in `docs/CLAUDE-CODE-COMPATIBILITY.md`; the decisions in `docs/decisions/claude-code-web-port.md`.
+
+After any change to `omp/` doctrine or guards, regenerate and commit the result in the same change:
+
+```sh
+uv run --with pyyaml python tools/build-claude-code.py
+```
+
+Then verify:
+
+```sh
+uv run --with pyyaml python tests/validate.py   # runs the generator's --check: fresh build, no OMP-only mechanic
+sh tests/claude-code-kit.sh                     # claude plugin validate and test on the pinned Claude Code
+```
+
+`sh tests/run.sh` runs validate and the port's Node and Bun tests, including the Claude Code adapter in the shared guard cases.
 
 ## Reference ports
 
