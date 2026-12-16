@@ -2,7 +2,7 @@
 
 Versions follow SemVer as described in the Versioning section of `docs/REFERENCE.md`.
 
-## 6.2.0 — 2026-12-15
+## 6.2.0 — 2026-12-16
 
 Flow runs in Claude Code on the web again, as a plugin you add from claude.ai. Nothing you already installed needs to change.
 
