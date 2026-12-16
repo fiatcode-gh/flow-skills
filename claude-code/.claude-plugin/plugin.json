@@ -6,6 +6,5 @@
     "name": "fiatcode"
   },
   "repository": "https://github.com/fiatcode-gh/flow-skills",
-  "license": "MIT",
-  "icon": "./icon.png"
+  "license": "MIT"
 }
