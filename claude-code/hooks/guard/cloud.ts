@@ -8,11 +8,11 @@
  * `MAX_CHECKOUTS`, throws: a caller that cannot list them refuses.
  *
  * `sessionCheckout` holds what a cloud session delivers from: the first time a delivery-shaped command is judged in a
- * checkout, its current branch, remotes, their push URLs and their default branches are recorded in the caller's
- * module memory, and the entry never changes afterwards. A remote's default is `refs/remotes/<remote>/HEAD`, or, when
- * the clone has none (the cloud's), the symref `git ls-remote --symref <remote> HEAD` names. Nothing is recorded while
- * the branch is detached, no remote default can be read, or the branch is a remote's default: the cloud offers no other
- * sign of the session's branch.
+ * checkout, its current branch, remotes, their push URLs and their local default branches
+ * (`refs/remotes/<remote>/HEAD`, which a cloud clone lacks) are recorded in the caller's module memory, and the entry
+ * never changes afterwards. Nothing is recorded unless the branch is `claude/<name>`, as the cloud names every session
+ * branch, or while it is a remote's local default. Nothing here reaches a remote: in the live session a mod's git had
+ * no network.
  *
  * `sessionRemote` is the remote a delivery may go to: the checkout's only remote at capture, and only while its push
  * URLs (`git remote get-url --push --all`, which a push uses every one of, `url.*.insteadOf` and
@@ -29,7 +29,6 @@ export type CloudCheckout = { root: string; branch: string; remotes: CloudRemote
 export const MAX_CHECKOUTS = 16;
 
 const GIT_TIMEOUT_MS = 10_000;
-const LS_REMOTE_TIMEOUT_MS = 20_000;
 
 // The real top level of the repository holding `dir`, or undefined when git finds none there. Truncated output throws.
 async function toplevel(host: Host, dir: string): Promise<string | undefined> {
@@ -68,27 +67,12 @@ async function remotesOf(host: Host, root: string): Promise<CloudRemote[]> {
 		const pushUrls = await gitAnswer(host, root, ["remote", "get-url", "--push", "--all", name]);
 		if (pushUrls !== undefined) remote.pushUrls = pushUrls.split("\n");
 		const head = await gitAnswer(host, root, ["symbolic-ref", "--quiet", "--short", `refs/remotes/${name}/HEAD`]);
-		if (head !== undefined) {
-			if (head.startsWith(`${name}/`) && head.length > name.length + 1) remote.defaultBranch = head.slice(name.length + 1);
-		} else {
-			const defaultBranch = await advertisedDefault(host, root, name);
-			if (defaultBranch !== undefined) remote.defaultBranch = defaultBranch;
+		if (head !== undefined && head.startsWith(`${name}/`) && head.length > name.length + 1) {
+			remote.defaultBranch = head.slice(name.length + 1);
 		}
 		remotes.push(remote);
 	}
 	return remotes;
-}
-
-// The branch the remote's HEAD names, as `git ls-remote --symref` reports it; undefined when the call fails, runs out
-// of time, its output was truncated or no `ref:` line names HEAD.
-async function advertisedDefault(host: Host, root: string, name: string): Promise<string | undefined> {
-	const result = await gitResult(host, root, ["ls-remote", "--symref", name, "HEAD"], LS_REMOTE_TIMEOUT_MS);
-	if (result?.exitCode !== 0) return undefined;
-	for (const line of result.stdout.split("\n")) {
-		const match = /^ref: refs\/heads\/(\S+)\tHEAD$/u.exec(line);
-		if (match !== null) return match[1];
-	}
-	return undefined;
 }
 
 // The cloud session's checkout holding `dir`, recorded in `state` the first time it is asked for; undefined outside the
@@ -105,24 +89,18 @@ export async function sessionCheckout(
 	const recorded = state.get(root);
 	if (recorded !== undefined) return recorded;
 	const branch = await gitAnswer(host, root, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
-	if (branch === undefined || branch === "") return undefined;
+	if (branch === undefined || !branch.startsWith("claude/") || branch.length === "claude/".length) return undefined;
 	const remotes = await remotesOf(host, root);
-	const defaults = remotes.flatMap((remote) => (remote.defaultBranch === undefined ? [] : [remote.defaultBranch]));
-	if (defaults.length === 0 || defaults.includes(branch)) return undefined;
+	if (remotes.some((remote) => remote.defaultBranch === branch)) return undefined;
 	const checkout: CloudCheckout = { root, branch, remotes };
 	state.set(root, checkout);
 	return checkout;
 }
 
 // `git <args>` in `dir`, or undefined when it cannot run, runs out of time or its output was truncated.
-async function gitResult(
-	host: Host,
-	dir: string,
-	args: string[],
-	timeoutMs = GIT_TIMEOUT_MS,
-): Promise<{ exitCode: number; stdout: string } | undefined> {
+async function gitResult(host: Host, dir: string, args: string[]): Promise<{ exitCode: number; stdout: string } | undefined> {
 	try {
-		const result = await host.run(["git", ...args], { cwd: dir, timeoutMs });
+		const result = await host.run(["git", ...args], { cwd: dir, timeoutMs: GIT_TIMEOUT_MS });
 		return result.isTruncated ? undefined : result;
 	} catch {
 		return undefined;
