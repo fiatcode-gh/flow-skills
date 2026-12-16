@@ -666,6 +666,11 @@ try:
     plugin=json.loads((CC/'.claude-plugin/plugin.json').read_text())
     if plugin.get('name')!='fiatcode': err(f'claude-code/.claude-plugin/plugin.json: name must be "fiatcode", got {plugin.get("name")!r}')
     if plugin.get('version')!=cc_version: err(f'claude-code/.claude-plugin/plugin.json: version must equal VERSION {cc_version!r}, got {plugin.get("version")!r}')
+    # The plugin list shows the icon: a PNG inside the plugin, named relative to its root.
+    icon=plugin.get('icon')
+    icon_path=(CC/icon).resolve() if isinstance(icon,str) and icon.startswith('./') else None
+    if not icon_path or not icon_path.is_relative_to(CC.resolve()) or not icon_path.is_file() or icon_path.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n':
+        err(f'claude-code/.claude-plugin/plugin.json: icon must name a PNG inside claude-code/ as "./<path>", got {icon!r}')
 except (OSError,ValueError) as e: err(f'claude-code/.claude-plugin/plugin.json: unreadable ({e})')
 # The guard serves flow_gate under the engine's name for a registered tool: mcp__<plugin>__flow_gate.
 try:
