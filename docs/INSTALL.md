@@ -79,14 +79,14 @@ A publication aimed at a repository whose recorded acceptance is stale is refuse
 
 ### Delivery without a dialog
 
-Pushing the session's branch and opening a draft pull request is the delivery, so these two commands skip the dialog. Run them only as `cd <absolute checkout> && …`, in exactly this form:
+Pushing the session's branch and opening a draft pull request is the delivery, so these two commands skip the dialog. Run them in exactly this form, the push first:
 
 ```sh
-git push -u origin <branch>
+git -C <absolute checkout> push -u origin <branch>
 gh api repos/<owner>/<repo>/pulls -X POST -f title=<title> -f body=<body> -f base=<base> -f head=<branch> -F draft=true
 ```
 
-`<owner>/<repo>` must be spelled out as the repository `origin` pushes to; the `{owner}/{repo}` placeholder asks, because `gh` resolves it from settings the session can change. The branch must be the session's branch: the first `claude/<name>` branch, other than one a local `refs/remotes/origin/HEAD` names, that a delivery is tried from. The checkout must have had exactly one remote then, and its push URL, after any `url.*.insteadOf` or `url.*.pushInsteadOf` rewrite, must be unchanged since (a remote with more than one URL asks), with no `remote.<name>.push` or `remote.<name>.pushurl` setting. Any other push or pull request asks. The stale-acceptance refusal still applies to both. Marking the pull request ready for review, merging, publishing a review and commenting on others' pull requests still need your explicit yes and the shown text.
+`cd <absolute checkout> && git push -u origin <branch>` is the same push. The pull request skips the dialog without a `cd` once a push from the checkout went through without one; before that, only `cd <absolute checkout> && gh api …` does. `<owner>/<repo>` must be spelled out as the repository `origin` pushes to; the `{owner}/{repo}` placeholder asks, because `gh` resolves it from settings the session can change. The branch must be the session's branch: the first `claude/<name>` branch, other than one a local `refs/remotes/origin/HEAD` names, that a delivery is tried from. The checkout must have had exactly one remote then, and its push URL, after any `url.*.insteadOf` or `url.*.pushInsteadOf` rewrite, must be unchanged since (a remote with more than one URL asks), with no `remote.<name>.push` or `remote.<name>.pushurl` setting. Any other push or pull request asks. The stale-acceptance refusal still applies to both. Marking the pull request ready for review, merging, publishing a review and commenting on others' pull requests still need your explicit yes and the shown text.
 
 Pull requests go through `gh api` REST calls: the cloud's GitHub proxy rejects `gh pr …`, `gh issue …` and GraphQL. Known gaps: [CLAUDE-CODE-COMPATIBILITY.md](CLAUDE-CODE-COMPATIBILITY.md).
 

@@ -55,7 +55,7 @@ for (const name of NAMES) {
 
 const instructions = contextText("flow-instructions");
 assert.ok(instructions.startsWith("# Flow in Claude Code on the web (fiatcode plugin)\n"), "flow-instructions: must start with the preamble heading");
-for (const phrase of ["load it with `ToolSearch` before its first call", "mcp__fiatcode__flow_gate", "git push -u origin <branch>", "cd <absolute checkout> && ", "gh api repos/<owner>/<repo>/pulls -X POST"]) {
+for (const phrase of ["load it with `ToolSearch` before its first call", "mcp__fiatcode__flow_gate", "git -C <absolute checkout> push -u origin <branch>", "gh api repos/<owner>/<repo>/pulls -X POST"]) {
 	assert.ok(instructions.includes(phrase), `flow-instructions: missing ${JSON.stringify(phrase)}`);
 }
 for (const phrase of ["mcp__github", "built-in GitHub"]) {

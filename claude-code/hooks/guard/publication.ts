@@ -136,14 +136,18 @@ function restTarget(words: readonly string[]): RestTarget | undefined {
 	return undefined;
 }
 
+// Whether `path` is absolute and reads as itself: no quote, escape or expansion.
+function literalAbsolute(path: string | undefined): path is string {
+	if (path === undefined || !isAbsolute(path)) return false;
+	const argv = literalArgv(path);
+	return argv !== undefined && argv.length === 1 && argv[0] === path;
+}
+
 // The absolute path of an exact leading `cd <path> && `, or undefined.
 function leadingCd(command: string): { dir: string; rest: string } | undefined {
 	const match = /^cd ([^ \t\n]+) && /u.exec(command);
-	if (match === null) return undefined;
-	const path = match[1];
-	const argv = literalArgv(path);
-	if (argv === undefined || argv.length !== 1 || argv[0] !== path || !isAbsolute(path)) return undefined;
-	return { dir: path, rest: command.slice(match[0].length) };
+	if (match === null || !literalAbsolute(match[1])) return undefined;
+	return { dir: match[1], rest: command.slice(match[0].length) };
 }
 
 // Every `gh api` pull-request create or merge in the text. A slug names the repository; otherwise the directory is an
@@ -284,20 +288,43 @@ function draftShape(args: readonly string[]): Delivery | undefined {
 	};
 }
 
-// Whether the whole command is a delivery from the cloud session's checkout, which skips the dialog. It must start with
-// `cd <absolute path> && `: the Bash tool keeps its own cwd, which no event tells the guard, so the session cwd is no
-// reading of where the command runs.
+// The delivery the whole command reads as and the directory it names: `cd <dir> && git push …`,
+// `git -C <dir> push …`, or a draft pull request with or without the leading `cd` (dir undefined without it).
+function deliveryOf(command: string): { dir: string | undefined; delivery: Delivery } | undefined {
+	const cd = leadingCd(command);
+	const argv = literalArgv(cd?.rest ?? command);
+	if (argv === undefined) return undefined;
+	let dir = cd?.dir;
+	let delivery: Delivery | undefined;
+	if (argv[0] === "git" && argv[1] === "push" && cd !== undefined) {
+		delivery = pushShape(argv.slice(2));
+	} else if (argv[0] === "git" && argv[1] === "-C" && argv[3] === "push" && cd === undefined && literalAbsolute(argv[2])) {
+		dir = argv[2];
+		delivery = pushShape(argv.slice(4));
+	} else if (argv[0] === "gh" && argv[1] === "api") {
+		delivery = draftShape(argv.slice(2));
+	}
+	return delivery === undefined ? undefined : { dir, delivery };
+}
+
+// Whether the whole command is a delivery from the cloud session's checkout, which skips the dialog. The Bash tool
+// keeps its own cwd, which no event tells the guard, so the session cwd is no reading of where a command runs: a push
+// names its checkout with `git -C <absolute path>` or a leading `cd <absolute path> && `. A draft pull request without
+// that `cd` runs nowhere in particular; it goes only to a session checkout a delivery already recorded, never records
+// one, and is judged by that checkout's recorded branch and session remote.
 export async function exemptDelivery(host: Host, state: Map<string, CloudCheckout>, command: string, sessionCwd: string): Promise<boolean> {
 	if ((await host.env("CLAUDE_CODE_REMOTE")) !== "true") return false;
-	const cd = leadingCd(command);
-	if (cd === undefined) return false;
-	const { dir } = cd;
-	const argv = literalArgv(cd.rest);
-	if (argv === undefined) return false;
-	let delivery: Delivery | undefined;
-	if (argv[0] === "git" && argv[1] === "push") delivery = pushShape(argv.slice(2));
-	else if (argv[0] === "gh" && argv[1] === "api") delivery = draftShape(argv.slice(2));
-	if (delivery === undefined) return false;
+	const read = deliveryOf(command);
+	if (read === undefined) return false;
+	const { dir, delivery } = read;
+	if (dir === undefined) {
+		for (const checkout of state.values()) {
+			if (checkout.branch !== delivery.branch) continue;
+			const remote = await sessionRemote(host, checkout);
+			if (remote !== undefined && delivery.check(remote)) return true;
+		}
+		return false;
+	}
 	const real = await host.stat(dir);
 	if (real?.kind !== "dir" || real.realPath === undefined) return false;
 	const current = await host.run(["git", "symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: dir, timeoutMs: 10_000 });

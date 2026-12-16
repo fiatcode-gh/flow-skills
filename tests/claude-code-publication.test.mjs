@@ -347,6 +347,54 @@ print(json.dumps((yaml.safe_load(open(sys.argv[1])) or {}).get("bash", {}).get("
 	}
 
 	{
+		// `git -C <absolute checkout> push …` is the delivery push the doctrine names, because the host may drop a
+		// leading `cd`; a draft pull request without `cd` goes only to a session checkout already recorded by a push.
+		const { cwd, checkout, host } = cloudCheckout("cloud-dash-c");
+		const nested = repository(join(checkout, "vendor/other"), {
+			branch: "claude/x",
+			remotes: { origin: "http://local_proxy@127.0.0.1:9/git/O/R" },
+		});
+		const state = new Map();
+		const exempt = (command) => exemptDelivery(host, state, command, cwd);
+		const bareDraft = (endpoint = "repos/O/R/pulls", fields = "-f head=claude/x -F draft=true") =>
+			`gh api ${endpoint} -X POST -f title=T -f body=${BODY} -f base=main ${fields}`;
+		assert.equal(await exempt(bareDraft()), false, "a draft without `cd` before any recorded delivery asks");
+		for (const command of [
+			`git -C ${nested} push -u origin claude/x`,
+			"git -C o/r push -u origin claude/x",
+			`git -C ${checkout} push origin claude/x:main`,
+			`git -C ${checkout} push origin main`,
+			`git -C ${checkout} -c x=y push -u origin claude/x`,
+			`git -C ${checkout} push --force origin claude/x`,
+			`git -C ${checkout} -C ${checkout} push -u origin claude/x`,
+			`git -C ${checkout} push`,
+			`git -C ${checkout} push -u origin claude/x; true`,
+			`git -C "$HOME" push -u origin claude/x`,
+			`cd ${checkout} && git -C ${checkout} push -u origin claude/x`,
+		]) {
+			assert.equal(await exempt(command), false, `asks: ${command}`);
+		}
+		assert.equal(state.size, 0, "nothing that asks records a session checkout");
+
+		assert.equal(await exempt(`git -C ${checkout} push -u origin claude/x`), true, "the `git -C` push is exempt");
+		assert.deepEqual([...state.keys()], [checkout]);
+		assert.equal(await exempt(bareDraft()), true, "a draft without `cd` for the recorded branch and slug is exempt");
+		assert.equal(await exempt(bareDraft("/repos/o/r/pulls")), true);
+		for (const command of [
+			bareDraft("repos/Other/Repo/pulls"),
+			bareDraft(PLACEHOLDER),
+			bareDraft(undefined, "-f head=claude/y -F draft=true"),
+			bareDraft(undefined, "-f head=claude/x"),
+			bareDraft(undefined, "-f head=claude/x -F draft=true -H X:y"),
+		]) {
+			assert.equal(await exempt(command), false, `asks: ${command}`);
+		}
+		git(checkout, "remote", "set-url", "origin", "http://local_proxy@127.0.0.1:9/git/Other/Repo");
+		assert.equal(await exempt(bareDraft()), false, "a draft without `cd` asks once the push URL changed");
+		assert.equal(await exempt(bareDraft("repos/Other/Repo/pulls")), false);
+	}
+
+	{
 		const { cwd, checkout, host } = cloudCheckout("cloud-no-default", { defaults: {} });
 		assert.equal(await exemptDelivery(host, new Map(), `cd ${checkout} && git push -u origin claude/x`, cwd), true, "no local default is needed");
 	}
@@ -505,6 +553,14 @@ print(json.dumps((yaml.safe_load(open(sys.argv[1])) or {}).get("bash", {}).get("
 				assert.equal(await exemptDelivery(host, state, "git push -u origin claude/x", checkout), false, "G2: a push without `cd` asks");
 				assert.equal(await exemptDelivery(host, state, push(checkout), checkout), true);
 				assert.equal(await exemptDelivery(host, state, "git push -u origin claude/x", checkout), false, "G2: still asks after capture");
+			}
+
+			{
+				const { checkout, host } = g2Checkout("g2-dash-c");
+				const { answer, ran } = await call(host, `git -C ${checkout} push -u origin claude/x`);
+				assert.deepEqual(answer, { result: "ran" }, "G2: the `git -C` push is exempt");
+				assert.equal(ran, 1);
+				assert.equal(host.asked.length, 0);
 			}
 
 			{
