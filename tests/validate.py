@@ -26,7 +26,11 @@ rules=list((ROOT/'omp/rules').glob('*.md'))
 
 if len(skills)!=12: err(f'expected 12 skills, got {len(skills)}')
 if len(agents)!=10: err(f'expected 10 agents, got {len(agents)}')
-if len(rules)!=3: err(f'expected 3 rules, got {len(rules)}')
+# Always-on rules load into every session; triggered rules load at their condition's first match.
+ALWAYS_RULES={'flow-safety','flow-evidence','flow-artifacts'}
+TRIGGERED_RULES={'silverbullet-mcp'}
+rule_names={p.stem for p in rules}
+if rule_names!=ALWAYS_RULES|TRIGGERED_RULES: err(f'rule set mismatch: {sorted(rule_names^(ALWAYS_RULES|TRIGGERED_RULES))}')
 
 names=set()
 for p in skills:
@@ -59,7 +63,8 @@ expected_agents={'flow-acceptance-reviewer','flow-audit-code-health','flow-audit
 if agent_names!=expected_agents: err(f'agent set mismatch: {sorted(agent_names^expected_agents)}')
 for p in rules:
     fm,body=frontmatter(p)
-    if fm.get('alwaysApply') is not True: err(f'{rel(p)}: rule must alwaysApply')
+    if p.stem in ALWAYS_RULES and fm.get('alwaysApply') is not True: err(f'{rel(p)}: rule must alwaysApply')
+    if p.stem in TRIGGERED_RULES and (fm.get('alwaysApply') or not fm.get('condition')): err(f'{rel(p)}: triggered rule needs a condition and no alwaysApply')
     if not fm.get('name') or not fm.get('description'): err(f'{rel(p)}: rule needs name+description')
 
 # Removed old workflow assumptions must not survive outside migration docs.
