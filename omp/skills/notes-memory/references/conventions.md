@@ -10,7 +10,7 @@ Every read and write goes through the MCP tools. The server commits each edit an
 
 Call the MCP `help` tool first. Continue only when it succeeds and lists the space `fiat-codex`. Otherwise stop with one line: `not configured`, `sign-in needed` or `server error: <message>`.
 
-Tools are bash commands `mcp__silverbullet_<tool>` (`help`, `read`, `search`, `write`, `edit`, `lua`). Run `--help` before first use; copy parameter names from it.
+Tools are bash commands `mcp__silverbullet_<tool>` (`help`, `read`, `search`, `write`, `edit`, `lua`). Their call shapes are in `rule://silverbullet-mcp`, which OMP also injects at the first call. Run a tool's `--help` only after a usage error.
 
 ## Notes space
 

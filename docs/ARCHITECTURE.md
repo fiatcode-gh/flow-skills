@@ -7,7 +7,7 @@
 Native surfaces:
 
 - `omp/AGENTS.md` → broad durable user context;
-- `omp/rules/*.md` → always-visible hard invariants;
+- `omp/rules/*.md` → always-visible hard invariants, plus triggered rules that load at their first matching tool call;
 - `omp/agents/*.md` → specialist execution identities + role routing;
 - `omp/skills/*/SKILL.md` → optional workflows/domain knowledge;
 - `omp/extensions/*.ts` → OMP runtime extensions.

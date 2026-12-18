@@ -2,6 +2,16 @@
 
 Versions follow SemVer as described in the Versioning section of `docs/REFERENCE.md`.
 
+## 6.3.0 — 2026-12-18
+
+Sessions call the SilverBullet notes tools right the first time, without a `--help` call before each one.
+
+### Added
+- `silverbullet-mcp`, a rule OMP injects once, at a session's first `mcp__silverbullet_` call. It gives one working call per notes tool and the argument mistakes behind most failed calls: `read` takes the page in `--page`, `write` takes content in `--content`, and `edit` calls are built with `jq`. Sessions that never touch the notes load nothing.
+
+### Changed
+- The notes skills point to `rule://silverbullet-mcp` instead of running each tool's `--help` before first use.
+
 ## 6.2.0 — 2026-12-16
 
 Flow runs in Claude Code on the web again, as a plugin you add from claude.ai. Nothing you already installed needs to change.

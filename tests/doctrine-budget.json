@@ -48,6 +48,7 @@
   "omp/rules/flow-artifacts.md": 3072,
   "omp/rules/flow-evidence.md": 5120,
   "omp/rules/flow-safety.md": 4096,
+  "omp/rules/silverbullet-mcp.md": 2048,
   "omp/skills/flow-debugging/SKILL.md": 3072,
   "omp/skills/flow-design/SKILL.md": 5120,
   "omp/skills/flow-execution/SKILL.md": 11264,

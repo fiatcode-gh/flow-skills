@@ -22,7 +22,7 @@ Agents: `flow-planner`, `flow-plan-executor`, `flow-implementer`, `flow-acceptan
 ```text
 omp/                          OMP: the canonical doctrine and its setup
   AGENTS.md                   always-on user instructions
-  rules/                      always-apply invariants (flow-safety, flow-evidence, flow-artifacts)
+  rules/                      always-apply invariants (flow-safety, flow-evidence, flow-artifacts) and the triggered silverbullet-mcp call sheet
   agents/  skills/            task agents and skills
   extensions/  lib/           OMP extensions (flow_gate, evidence guard, credentials guard, AI memory) and support code
   themes/                     OMP colour themes; okabe-ito-night is the colour-blind dark theme the profiles use
