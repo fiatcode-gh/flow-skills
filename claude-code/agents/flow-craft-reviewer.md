@@ -1,7 +1,7 @@
 ---
 name: flow-craft-reviewer
 description: Read-only reviewer for cohesion, comments, naming, duplication, abstractions and maintainability of a change.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 tools: Read, Grep, Glob, Bash
 ---

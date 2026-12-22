@@ -1,7 +1,7 @@
 ---
 name: flow-audit-tests
 description: Read-only whole-codebase audit specialist for test coverage, CI enforcement, contracts, schemas, invalid states and compatibility.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 tools: Read, Grep, Glob, Bash
 ---

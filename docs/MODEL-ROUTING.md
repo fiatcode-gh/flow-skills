@@ -18,14 +18,14 @@ The Flow skills/agents are symlinked into all managed profiles, so workflow sema
 | commit/changelog generation | `@commit` | GPT-6 Luna low | Sonnet 5.5 low | DeepSeek V4.1 Flash low |
 | repo exploration | bundled `scout` / `@smol` | GPT-6 Luna low | Sonnet 5.5 low | DeepSeek V4.1 Flash low |
 | behavior-preserving mechanical work / diagnosed exact correction | bundled `sonic` / `@smol` | GPT-6 Luna low | Sonnet 5.5 low | DeepSeek V4.1 Flash low |
-| Main/controller | `@default` | GPT-6 Luna auto | Opus 5.5 medium | DeepSeek V4.1 Flash high |
-| execution-grade plan follower | `flow-plan-executor` / `@execute` | GPT-6 Luna xhigh | Opus 5.5 medium | DeepSeek V4.1 Flash high |
-| residual semantic judgment / broken-plan fallback | `flow-implementer` / `@task` | GPT-6.1 Sol medium | Opus 5.5 high | DeepSeek V4.1 Flash high |
-| deliberate execution planning | `flow-planner` / `@plan` | GPT-6.1 Sol high | Opus 5.5 high | DeepSeek V4.1 Flash high |
-| final planned acceptance / hard reasoning | `flow-acceptance-reviewer` / `@slow` | GPT-6.1 Sol high | Opus 5.5 high | DeepSeek V4.1 Flash high |
-| TTC/CRF/audit auxiliary lenses (exceptional/planned escalation + standalone review) | `@review_aux` | GPT-6.1 Sol high | Opus 5.5 high | DeepSeek V4.1 Flash high |
+| Main/controller | `@default` | GPT-6 Luna auto | Opus 5.6 medium | DeepSeek V4.1 Flash high |
+| execution-grade plan follower | `flow-plan-executor` / `@execute` | GPT-6 Luna xhigh | Opus 5.6 medium | DeepSeek V4.1 Flash high |
+| residual semantic judgment / broken-plan fallback | `flow-implementer` / `@task` | GPT-6.1 Sol medium | Opus 5.6 high | DeepSeek V4.1 Flash high |
+| deliberate execution planning | `flow-planner` / `@plan` | GPT-6.1 Sol high | Opus 5.6 high | DeepSeek V4.1 Flash high |
+| final planned acceptance / hard reasoning | `flow-acceptance-reviewer` / `@slow` | GPT-6.1 Sol high | Opus 5.6 high | DeepSeek V4.1 Flash high |
+| TTC/CRF/audit auxiliary lenses (exceptional/planned escalation + standalone review) | `@review_aux` | GPT-6.1 Sol high | Opus 5.6 high | DeepSeek V4.1 Flash high |
 | vision / multimodal inspection | `@vision` | GPT-6 Luna medium | Sonnet 5.5 medium | DeepSeek V4.1 Flash high |
-| exceptional security/concurrency/data-integrity escalation | `@critical` | GPT-6.1 Sol xhigh | Opus 5.5 high | DeepSeek V4.1 Flash high |
+| exceptional security/concurrency/data-integrity escalation | `@critical` | GPT-6.1 Sol xhigh | Opus 5.6 high | DeepSeek V4.1 Flash high |
 
 In the OpenAI Codex profile `slow` stops below `critical`; in the Anthropic and Command Code profiles they share model and effort. `critical` is the escape hatch; no automatic Flow agent binds `@critical` on purpose. Escalation should be a conscious model/session choice, not accidental fan-out.
 
@@ -48,7 +48,7 @@ OMP discovers Codex models from the signed-in account, so a model newer than OMP
 ## Anthropic selection rationale
 
 - **Claude Sonnet 5.5** owns only the little-change lanes: `smol` / `commit` / `tiny` at `low` and `vision` at `medium`. `tiny` moved off Haiku because Sonnet's larger context window covers titles too, and one small-work model is simpler than two. Sonnet 5.5 recalibrated its effort levels, so the Sonnet 5 `high` setting is not carried over.
-- **Claude Opus 5.5** owns `default` and `execute` at `medium`, and `task`, `review_aux`, `plan`, `slow` and `critical` at `high`. Execution, implementation, planning, review and acceptance run on Opus; Sonnet is kept for little changes. `medium` is Anthropic's default for Opus 5.5 and matches or beats Opus 5 at `high` on agentic tasks, so it suits Main and decision-complete plans; `high` suits unresolved judgment, planning, debugging, independent review and acceptance. Lens review and acceptance share the model line, so acceptance catches defects by checking against the contract, the plan and the code, not by model diversity. Do not pin `max` on any role; maximum effort would burn Team Premium allowance too aggressively for a reusable baseline.
+- **Claude Opus 5.6** owns `default` and `execute` at `medium`, and `task`, `review_aux`, `plan`, `slow` and `critical` at `high`. Execution, implementation, planning, review and acceptance run on Opus; Sonnet is kept for little changes. `medium` is Anthropic's default effort for Opus 5.6 (Opus 5.5 at `medium` already matched or beat Opus 5 at `high` on agentic tasks), so it suits Main and decision-complete plans; `high` suits unresolved judgment, planning, debugging, independent review and acceptance. Lens review and acceptance share the model line, so acceptance catches defects by checking against the contract, the plan and the code, not by model diversity. Do not pin `max` on any role; maximum effort would burn Team Premium allowance too aggressively for a reusable baseline.
 - **Claude Fable 5.2 is not used.** It used up the plan allowance too fast. For a critical case, switch one role to `anthropic/claude-fable-5-2:high` for the session only (OMP `cfg://modelRoles/<role>`, not saved) instead of changing the profile.
 
 Authenticate the profile through OMP's Anthropic/Claude OAuth flow so Team entitlement remains profile-local. Do not put account credentials in this repository. Keep exact model IDs under review when OMP or Anthropic changes the first-party catalog.

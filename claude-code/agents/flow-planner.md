@@ -1,7 +1,7 @@
 ---
 name: flow-planner
 description: Judgment-heavy planner that turns a settled contract/spec into an execution-grade Flow plan and task briefs without writing production code.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 skills: [fiatcode:flow-planning]
 ---

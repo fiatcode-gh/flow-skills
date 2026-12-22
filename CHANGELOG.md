@@ -2,6 +2,13 @@
 
 Versions follow SemVer as described in the Versioning section of `docs/REFERENCE.md`.
 
+## 6.4.0 — 2026-12-22
+
+The Anthropic lineup moves from Opus 5.5 to Opus 5.6.
+
+### Changed
+- Anthropic lineup, in OMP and the Claude Code plugin: every Opus role (`default`, `execute`, `task`, `review_aux`, `plan`, `slow`, `critical`) runs on Opus 5.6 at its existing effort. Sonnet 5.5 keeps the little-change lanes.
+
 ## 6.3.0 — 2026-12-18
 
 Sessions call the SilverBullet notes tools right the first time, without a `--help` call before each one.

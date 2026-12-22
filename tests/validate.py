@@ -485,16 +485,16 @@ if openai != expected_openai:
     err('omp/profiles/openai-codex/config.yml: role mapping drifted from documented routing')
 
 expected_anthropic={
-    'default':'anthropic/claude-opus-5-5:medium',
+    'default':'anthropic/claude-opus-5-6:medium',
     'smol':'anthropic/claude-sonnet-5-5:low',
     'tiny':'anthropic/claude-sonnet-5-5:low',
     'vision':'anthropic/claude-sonnet-5-5:medium',
-    'execute':'anthropic/claude-opus-5-5:medium',
-    'task':'anthropic/claude-opus-5-5:high',
-    'plan':'anthropic/claude-opus-5-5:high',
-    'slow':'anthropic/claude-opus-5-5:high',
-    'review_aux':'anthropic/claude-opus-5-5:high',
-    'critical':'anthropic/claude-opus-5-5:high',
+    'execute':'anthropic/claude-opus-5-6:medium',
+    'task':'anthropic/claude-opus-5-6:high',
+    'plan':'anthropic/claude-opus-5-6:high',
+    'slow':'anthropic/claude-opus-5-6:high',
+    'review_aux':'anthropic/claude-opus-5-6:high',
+    'critical':'anthropic/claude-opus-5-6:high',
     'commit':'anthropic/claude-sonnet-5-5:low',
 }
 anthropic=yaml.safe_load(profile_cfgs['anthropic'].read_text()).get('modelRoles',{})

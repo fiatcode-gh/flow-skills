@@ -1,7 +1,7 @@
 ---
 name: flow-audit-code-health
 description: Whole-codebase audit specialist for code health, correctness patterns, error handling, dead code and maintainability.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 tools: Read, Grep, Glob, Bash
 ---

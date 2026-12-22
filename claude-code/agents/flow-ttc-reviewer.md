@@ -1,7 +1,7 @@
 ---
 name: flow-ttc-reviewer
 description: Read-only reviewer for behavioral tests, contracts, types, schemas, migrations and regression coverage.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 tools: Read, Grep, Glob, Bash
 ---

@@ -1,7 +1,7 @@
 ---
 name: flow-audit-docs
 description: Read-only whole-codebase audit specialist for documentation accuracy, comments, structure, boundaries and architectural drift.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 tools: Read, Grep, Glob, Bash
 ---

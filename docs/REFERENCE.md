@@ -47,7 +47,7 @@ tests/                        validation suite; entry point tests/run.sh
 
 OMP profiles map Flow roles (`default`, `smol`, `execute`, `task`, `plan`, `slow`, `critical`, ...) to models:
 
-- **anthropic:** Opus 5.5 for Main, planning, execution, implementation, review, acceptance and critical escalation; Sonnet 5.5 for leaves, commits, titles and vision.
+- **anthropic:** Opus 5.6 for Main, planning, execution, implementation, review, acceptance and critical escalation; Sonnet 5.5 for leaves, commits, titles and vision.
 - **openai-codex:** GPT-6 Luna for Main, leaves and execution; GPT-6.1 Sol for implementation, planning and review.
 - **commandcode:** DeepSeek V4.1 Flash for every role: `low` for leaves, commits and titles, `high` for Main, planning, implementation, execution, review, acceptance and critical escalation.
 

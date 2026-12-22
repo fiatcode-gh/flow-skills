@@ -1,7 +1,7 @@
 ---
 name: flow-implementer
 description: Implement one bounded, already-authorized semantic unit with strict scope, behavior-first TDD, bounded cheap-leaf delegation, live clarification and fresh self-verification.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 skills: [fiatcode:flow-tdd]
 ---

@@ -1,7 +1,7 @@
 ---
 name: flow-plan-executor
 description: Constrained executor for an already-authorized execution-grade Flow plan; follows locked decisions, owns focused TDD/proof, and escalates plan contradictions instead of redesigning.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: medium
 disallowedTools: Agent
 skills: [fiatcode:flow-tdd]
