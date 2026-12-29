@@ -51,7 +51,7 @@ OpenAI Codex:
 
 Anthropic:
 
-- `smol` / `commit` / `tiny`: Claude Sonnet 5.5 low; `vision`: Claude Sonnet 5.5 medium;
+- `smol` / `commit` / `tiny`: Claude Sonnet 5.6 low; `vision`: Claude Sonnet 5.6 medium;
 - `default` / `execute`: Claude Opus 5.6 medium; `task` / `review_aux`: Claude Opus 5.6 high;
 - `plan` / `slow` / `critical`: Claude Opus 5.6 high (explicitly not max).
 

@@ -1,7 +1,7 @@
 ---
 name: flow-evidence-verifier
 description: Bounded verification-only worker for visual, device, emulator, smoke, and other evidence-heavy acceptance gates; gathers artifacts and proof without editing production behavior or deciding acceptance.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: medium
 tools: Read, Grep, Glob, Bash
 ---

@@ -2,6 +2,13 @@
 
 Versions follow SemVer as described in the Versioning section of `docs/REFERENCE.md`.
 
+## 6.5.0 — 2026-12-29
+
+The Anthropic lineup moves from Sonnet 5.5 to Sonnet 5.6.
+
+### Changed
+- Anthropic lineup, in OMP and the Claude Code plugin: every Sonnet role (`smol`, `tiny`, `commit`, `vision`) runs on Sonnet 5.6 at its existing effort. The Opus roles stay on Opus 5.6.
+
 ## 6.4.0 — 2026-12-22
 
 The Anthropic lineup moves from Opus 5.5 to Opus 5.6.

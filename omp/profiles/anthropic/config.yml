@@ -4,11 +4,11 @@ disabledProviders:
   - lm-studio
 defaultThinkingLevel: auto
 modelRoles:
-  smol: anthropic/claude-sonnet-5-5:low
-  tiny: anthropic/claude-sonnet-5-5:low
-  commit: anthropic/claude-sonnet-5-5:low
+  smol: anthropic/claude-sonnet-5-6:low
+  tiny: anthropic/claude-sonnet-5-6:low
+  commit: anthropic/claude-sonnet-5-6:low
   execute: anthropic/claude-opus-5-6:medium
-  vision: anthropic/claude-sonnet-5-5:medium
+  vision: anthropic/claude-sonnet-5-6:medium
   task: anthropic/claude-opus-5-6:high
   review_aux: anthropic/claude-opus-5-6:high
   default: anthropic/claude-opus-5-6:medium
