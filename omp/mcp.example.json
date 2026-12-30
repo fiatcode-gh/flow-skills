@@ -6,10 +6,11 @@
 			"command": "npx",
 			"args": [
 				"-y",
-				"@upstash/context7-mcp",
-				"--api-key",
-				"ctx7sk-REPLACE-WITH-YOUR-KEY"
-			]
+				"@upstash/context7-mcp"
+			],
+			"env": {
+				"CONTEXT7_API_KEY": "ctx7sk-REPLACE-WITH-YOUR-KEY"
+			}
 		},
 		"codebase-memory": {
 			"type": "stdio",
