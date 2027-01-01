@@ -31,8 +31,18 @@ def inspect(root, profile):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile', choices=['cloud','local'], required=True)
+    parser.add_argument('--target', type=Path, help='Verify the installed files against this distribution')
+    args = parser.parse_args()
     try:
-        report = inspect(Path(__file__).resolve().parent, parser.parse_args().profile)
+        report = inspect(Path(__file__).resolve().parent, args.profile)
+        if args.target:
+            import sys
+            sys.dont_write_bytecode = True
+            from install import manage
+            manage(args.target, 'verify', args.profile)
+            report['evidence'] = 'installed file hashes and instruction block verified'
+            report['role_discovery'] = 'unverified'
+            report['skill_discovery'] = 'unverified'
     except (ValueError, OSError, KeyError, TypeError):
         raise SystemExit('Codex inventory unreadable or malformed')
     print(json.dumps(report, indent=2))

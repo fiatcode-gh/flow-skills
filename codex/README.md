@@ -1,6 +1,6 @@
 # Flow for Codex
 
-This directory stages a distribution for cloud and local use. Both profiles rely on the agent following instructions. The local hook example is inactive. Cloud setup and installation remain pending. An approval recorded in chat does not grant authority in another task.
+This directory stages a distribution for cloud and local use. Both profiles rely on the agent following instructions. The local hook example is inactive. The project installer is available. Fresh hosted task validation remains pending. An approval recorded in chat does not grant authority in another task.
 
 ## Rebuild
 
@@ -48,3 +48,40 @@ hooks/hooks.example.json is a test template only. Do not enable it for ordinary 
 The adapter cannot attest to host support, hook delivery, error handling, all shell effects, nested calls, interactive input, direct connector actions or hosted tools. It does not authorize ordinary shell writes or enforce every edit. Use disposable fixtures for live checks. The profiles remain cooperative until tested on each target. Cloud does not depend on local hooks.
 
 The shared test adapter supplies synthetic approvals in memory. It exercises decision functions, not UI prompts. Run node --experimental-strip-types tests/guard-cases.test.mjs and node --experimental-strip-types tests/codex-policy.test.mjs from the repository root. No production approval writer is included.
+
+## Project installer
+
+Follow [installation](../docs/INSTALL.md#codex-preview). Run commands from the Flow source root. The target must be another repository. Stop concurrent changes while installing or removing. Check the branch and status first. The installer never stages, commits or pushes changes.
+
+| Destination in target | Contents |
+|---|---|
+| .agents/skills | Twelve skill directories with companion labels and resources |
+| .codex/agents | Thirteen role definitions |
+| .codex/flow | Runtime, rules, release manifest and ownership hashes |
+| AGENTS.md | Marked block with project-relative paths |
+
+Use `plan` for a read-only preview and `verify` for exact comparison. Repeat `install` with the same profile to update an intact install. Repeating it without changes is a no-op. When a release drops managed paths, uninstall with the old release first. Keep the ownership file with the install. Edit project instructions outside the marked block. Local edits to managed files stop the operation. Preserve and reconcile your changes before retrying. Handled write errors trigger rollback. Process termination or power loss can interrupt it.
+
+For removal, select the profile used at installation:
+
+```sh
+uv run python codex/install.py uninstall --target "$target" --profile local
+```
+
+Only owned files, the exact managed block and empty directories created by the installer are removed. Never resolve collisions by automatically deleting existing personal skills. Duplicate checks cover the project root's discovery folders, personal .agents/skills, personal Codex agent files and known active remote skill directories. Check nested projects, plugins and administrator-provided entries separately.
+
+## Validation levels
+
+Run `uv run python tests/codex-discovery.test.py` separately with Codex CLI available. The probe uses fresh temporary homes and a disposable trusted repository. It checks the app server's enabled skills and paths before, during and after installation and lists hooks. It also checks the config response for role names and attempts CLI prompt inspection. It uses no model turn. Treat missing role or prompt evidence as unresolved.
+
+The scripted trial in `tests/codex-trial.test.py` checks a real failing assertion and correction, evidence invalidation, a stable committed tree, and handoff validation. It does not simulate human consent or claim independent review.
+
+| Probe | Result on Linux with Codex CLI 0.172.0-alpha.2 |
+|---|---|
+| Fresh local app-server skills | 0 before, 12 enabled from target, 0 after removal |
+| Agent files | 13 validated, runtime loading unresolved by config/read |
+| Prompt inspection | Unverified because the nested sandbox could not start |
+| Hook activation | None. Synthetic policy tests only |
+| Fresh hosted task and independent acceptance | Pending |
+
+Before claiming hosted support, use a newly provisioned task with the approved release. Confirm unique skill names and locations, loaded project instructions and roles, read-only limits, and recovery after uninstall. Run a small approved change through separate planning, writing and independent review. Exercise missing and stale evidence with dummy files only. Record how unsupported checks are reported. Do not use live credentials, push changes, or treat a successful inventory check as enforcement.
