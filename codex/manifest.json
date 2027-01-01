@@ -1,0 +1,23 @@
+{
+  "version": "6.5.0",
+  "port_revision": 1,
+  "skills": [
+    "flow-debugging",
+    "flow-design",
+    "flow-execution",
+    "flow-external-session",
+    "flow-integrating",
+    "flow-planning",
+    "flow-review",
+    "flow-tdd",
+    "notes-maintenance",
+    "notes-memory",
+    "notes-worklog",
+    "ui-design"
+  ],
+  "profiles": [
+    "cloud",
+    "local"
+  ],
+  "enforcement": "cooperative"
+}

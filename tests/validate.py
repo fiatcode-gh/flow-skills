@@ -707,6 +707,18 @@ budget=json.loads((ROOT/'tests/doctrine-budget.json').read_text())
 loaded={rel(p) for p in skills+agents+rules+list((ROOT/'omp/skills').glob('*/references/*.md'))}|{'omp/AGENTS.md'}
 loaded|={rel(p) for p in list(CC.glob('skills/**/SKILL.md'))+list(CC.glob('skills/*/references/*.md'))+list(CC.glob('agents/*.md'))+list(CC.glob('context/*.md'))}
 loaded|={f'claude-code/context/{name}.md' for name in CC_CONTEXT}
+# Codex context and generated skills are checked independently from Claude Code.
+cx=ROOT/'codex'
+cx_check=subprocess.run([sys.executable,str(ROOT/'tools/build-codex.py'),'--check'],
+                        text=True,capture_output=True)
+if cx_check.returncode: err('codex: '+cx_check.stderr.strip())
+loaded|={rel(p) for p in [cx/'AGENTS.md',*cx.glob('context/*.md'),*cx.glob('skills/**/*.md')]}
+for p in cx.glob('skills/*/SKILL.md'):
+    fm,body=frontmatter(p)
+    if fm.get('name')!=p.parent.name or not fm.get('description'):
+        err(f'{rel(p)}: invalid skill metadata')
+    for link in re.findall(r'`((?:references|scripts)/[\w./-]+)`',body):
+        if not (p.parent/link).is_file(): err(f'{rel(p)}: missing {link}')
 for path in sorted(loaded-budget.keys()):
     err(f'tests/doctrine-budget.json: no size cap for {path}')
 for path in sorted(budget.keys()-loaded):
