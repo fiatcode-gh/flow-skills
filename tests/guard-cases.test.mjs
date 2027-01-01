@@ -1,8 +1,9 @@
 // Runs the shared guard case table (tests/fixtures/guard-cases.json) against every harness adapter: OMP's
-// extensions and the Claude Code port (claude-code/hooks/guard.ts and guard/*.ts over the Node host). Each adapter
+// extensions and the Codex and Claude Code ports (claude-code/hooks/guard.ts and guard/*.ts over the Node host). Each adapter
 // answers the same cases on its own fixture repository and fails here with the adapter and the case named; after
-// every approve and accept both must have recorded the same digest or fingerprint.
+// every approve and accept all must have recorded the same digest or fingerprint.
 // Dependency-free: Node native TypeScript stripping and Bun both load the extensions and the port's modules directly.
+import { codexAdapter } from "./codex-fixture.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -207,7 +208,7 @@ const portAdapter = {
 	},
 };
 
-const adapters = [ompAdapter, portAdapter];
+const adapters = [ompAdapter, portAdapter, codexAdapter];
 
 // --- Runner ------------------------------------------------------------------
 

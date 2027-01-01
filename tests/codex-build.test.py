@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 import yaml
@@ -82,4 +83,26 @@ with tempfile.TemporaryDirectory() as tmp:
     (root/'VERSION').write_text('invalid')
     build(ok=False)
     assert snapshot() == first
-print('ok: codex generation, copies, metadata, notes, rules and drift')
+
+    shutil.copy(ROOT/'VERSION',root)
+    roles = {p.stem: tomllib.loads(p.read_text()) for p in (port/'agents').glob('*.toml')}
+    assert len(roles)==13
+    for name, role in roles.items():
+        assert role['name']==name
+        assert role['sandbox_mode']==('workspace-write' if name in {
+            'flow-planner','flow-plan-executor','flow-implementer','flow-mechanical'} else 'read-only')
+        assert 'Do not delegate' in role['developer_instructions']
+        assert role['model'].startswith('gpt-')
+    planner = root/'omp/agents/flow-planner.md'
+    planner.write_text(planner.read_text().replace('@plan','@unknown'))
+    build(ok=False)
+    assert snapshot()==first
+    shutil.copy(ROOT/'omp/agents/flow-planner.md',planner)
+    (port/'agents/flow-planner.toml').unlink()
+    assert 'missing: agents/flow-planner.toml' in build('--check',ok=False)
+    build()
+    reviewer=root/'omp/agents/flow-acceptance-reviewer.md'
+    reviewer.write_text(reviewer.read_text().replace('tools: read','tools: write, read'))
+    build(ok=False)
+    assert snapshot()==first
+print("ok: codex skills, roles and drift")

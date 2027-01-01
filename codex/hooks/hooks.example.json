@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --experimental-strip-types /ABSOLUTE/PATH/TO/codex/hooks/pre-tool-use.ts"
+          }
+        ]
+      }
+    ]
+  }
+}

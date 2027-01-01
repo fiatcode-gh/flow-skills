@@ -1,4 +1,19 @@
 {
+  "agents": [
+    "flow-acceptance-reviewer",
+    "flow-audit-code-health",
+    "flow-audit-docs",
+    "flow-audit-tests",
+    "flow-cor-reviewer",
+    "flow-craft-reviewer",
+    "flow-evidence-verifier",
+    "flow-implementer",
+    "flow-mechanical",
+    "flow-plan-executor",
+    "flow-planner",
+    "flow-sec-reviewer",
+    "flow-ttc-reviewer"
+  ],
   "version": "6.5.0",
   "port_revision": 1,
   "skills": [
@@ -19,5 +34,7 @@
     "cloud",
     "local"
   ],
-  "enforcement": "cooperative"
+  "enforcement": "cooperative",
+  "local_hook": "inactive-example",
+  "trusted_approval_channel": false
 }

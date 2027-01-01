@@ -719,6 +719,7 @@ for p in cx.glob('skills/*/SKILL.md'):
         err(f'{rel(p)}: invalid skill metadata')
     for link in re.findall(r'`((?:references|scripts)/[\w./-]+)`',body):
         if not (p.parent/link).is_file(): err(f'{rel(p)}: missing {link}')
+loaded.update(rel(p) for p in cx.glob('agents/*.toml'))
 for path in sorted(loaded-budget.keys()):
     err(f'tests/doctrine-budget.json: no size cap for {path}')
 for path in sorted(budget.keys()-loaded):

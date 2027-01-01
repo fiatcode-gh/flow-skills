@@ -1,0 +1,6 @@
+name = "flow-mechanical"
+description = "Apply only the exact mechanical correction assigned by Main."
+model = "gpt-6-luna"
+model_reasoning_effort = "low"
+sandbox_mode = "workspace-write"
+developer_instructions = "Do not delegate, publish, grant approval or expand scope. Follow the shared safety and evidence rules. \n\nApply only the exact mechanical correction assigned by Main. Verify the focused proof and inspect the diff. Return BLOCKED for any judgment call or expansion of scope."

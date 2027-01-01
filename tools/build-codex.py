@@ -40,6 +40,105 @@ def render(path, data, changes):
     return (text.rstrip('\n') + '\n').encode()
 
 
+EXTRA = {
+    'flow-cor-reviewer': 'Review correctness against the requested behavior and affected callers. Apply the COR lens in flow-review. Report verified defects with location, impact, remedy and evidence.',
+    'flow-sec-reviewer': 'Review defensive controls at changed trust boundaries using the SEC lens in flow-review. Report verified risks, evidence and mitigation. Redact sensitive data.',
+    'flow-mechanical': 'Apply only the exact mechanical correction assigned by Main. Verify the focused proof and inspect the diff. Return BLOCKED for any judgment call or expansion of scope.',
+}
+WRITERS = {'flow-planner', 'flow-implementer', 'flow-plan-executor', 'flow-mechanical'}
+
+
+def agents(omp, config):
+    roles = json.loads((config/'roles.json').read_text())
+    profile = (omp/'profiles/openai-codex/config.yml').read_text().split('\nmodelRoles:\n')[1]
+    routes = {k: (model, effort) for k, model, effort in re.findall(
+        r'^  (\w+): openai-codex/([\w.-]+):(low|medium|high|xhigh)$', profile, re.M)}
+    sources = {p.stem: p for p in (omp/'agents').glob('*.md')}
+    if set(roles) != set(sources) | EXTRA.keys() or len(roles) != 13:
+        raise ValueError('unexpected role inventory')
+    output = {}
+    for name, route in roles.items():
+        model, effort = routes[route]
+        if name in EXTRA:
+            body = EXTRA[name]
+            description = body.split('. ')[0]+'.'
+        else:
+            _, header, body = sources[name].read_text().split('---', 2)
+            meta = dict(line.split(': ', 1) for line in header.strip().splitlines())
+            if meta['name'] != name or meta['model'] != f'"@{route}"':
+                raise ValueError(f'role drift: {name}')
+            tools = set(meta.get('tools', '').split(', ')) - {''}
+            if tools - {'read','grep','glob','bash','lsp','ast_grep','eval'}:
+                raise ValueError(f'unreviewed tools: {name}')
+            description = meta['description']
+            if name == 'flow-implementer':
+                body = body.split('## Nested delegation')[0] + '## Uncertainty and escalation\n\n' + body.split('## Uncertainty and escalation')[1].strip()
+                body = body.replace(' even when you delegate parts of it','').replace('When a child needs implementation judgment, it should ask you, not Main. ', '')
+                description = 'Implement an approved semantic unit with focused verification.'
+            body = body.replace('skill://flow-review/', 'flow-review/').replace('/`@task`','')
+            body = body.replace('message Main through `hub`', 'return BLOCKED to Main').replace('send Main a concise `hub` message','return BLOCKED to Main')
+            body = body.replace('OMP emits a soft/request-budget warning (including the 200-request warning)', 'Codex warns about remaining context')
+            if FORBIDDEN.search(body):
+                raise ValueError(f'untranslated role: {name}')
+        brief = 'Do not delegate, publish, grant approval or expand scope. Follow the shared safety and evidence rules. '
+        if name not in WRITERS:
+            brief += 'Read only. Return evidence to Main for persistence. If a check needs writes, report BLOCKED. '
+        if name == 'flow-planner':
+            brief += 'Only write the requested private plan artifacts. '
+        fields = dict(name=name, description=description, model=model, model_reasoning_effort=effort,
+                      sandbox_mode='workspace-write' if name in WRITERS else 'read-only',
+                      developer_instructions=brief+'\n\n'+body.strip())
+        output[f'agents/{name}.toml'] = ''.join(
+            f'{k} = {json.dumps(v, ensure_ascii=False)}\n' for k,v in fields.items()).encode()
+    return output
+
+
+def guard_helpers(omp):
+    """Extract OMP's decision functions without registering or writing native approvals."""
+    files = {}
+    prefix = 'runtime/omp/'
+    for name in ('shell-words', 'agent-name', 'tool-path'):
+        path = 'lib/'+name+'.ts'
+        files[prefix+path] = (omp/path).read_bytes()
+    for name in ('governance', 'evidence', 'credentials'):
+        path = f'extensions/flow-{name}-guard.ts'
+        source = (omp/path).read_text()
+        text = source.split('export default function (pi:', 1)[0]
+        if text == source:
+            raise ValueError('missing extension boundary: '+path)
+        text = re.sub(r'^import type .*ExtensionAPI.*\n','',text,flags=re.M)
+        if name == 'governance':
+            # Gate evidence comes exclusively from the caller's live scope.
+            text = (text[text.index('import { createHash }'):text.index('function worktreeWithScope(')] +
+                    'function readState(root: string): GateState {\n'
+                    '  const context = session.getStore();\n'
+                    '  if (!context || context.root !== root) throw Error("unverified repository");\n'
+                    '  return context.state;\n}\n' +
+                    text[text.index('function resolveFlowArtifact('):text.index('// Transcript reads')] +
+                    text[text.index('function writeTargets('):text.index('// OMP 18.4.5 `ast_edit`')])
+            text += """
+import { AsyncLocalStorage } from "node:async_hooks";
+const session = new AsyncLocalStorage<{root:string, state:GateState}>();
+export function checkTask(root:string, state:GateState, input:ToolInput) {
+    return session.run({root,state}, () => taskGateErrors(root,input,()=>false,()=>undefined));
+}
+export { artifactIdentity, worktreeIdentity, rootRelativePath, parseManifest,
+         writesGit, writesFlowRuntime, writeTargets, publicationTargets };
+export type {GateState, GateKind};
+"""
+        elif name == 'credentials':
+            text += 'export { fileHit, namedCredentialsFile, grepCredentialsFile, shellPrints, refusal };\n'
+        else:
+            text += 'export { verifierBriefErrors };\n'
+        files[prefix+path] = ('// Generated from omp/'+path+'\n'+text.strip()+'\n').encode()
+    profile = (omp/'profiles/openai-codex/config.yml').read_text()
+    patterns = re.findall(r'^    - match: ("[^\n]+")\n      approval: prompt$',profile,re.M)
+    if not patterns or len(patterns) != profile.count('approval: prompt'):
+        raise ValueError('publication patterns changed shape')
+    files[prefix+'patterns.ts'] = ('export const patterns = ['+',\n'.join(patterns)+'];\n').encode()
+    return files
+
+
 def build(root):
     omp = root/'omp'
     config = root/'tools/codex'
@@ -78,8 +177,11 @@ def build(root):
             'policy:\n  allow_implicit_invocation: true\n').encode()
     if changes or COPIES - result.keys():
         raise ValueError(f'unmatched inputs: {sorted(set(changes) | (COPIES-result.keys()))}')
-    manifest = dict(version=version, port_revision=1, skills=sorted(NAMES),
-                    profiles=['cloud', 'local'], enforcement='cooperative')
+    role_files = agents(omp, config)
+    result.update(role_files)
+    result.update(guard_helpers(omp))
+    manifest = dict(agents=sorted(Path(k).stem for k in role_files),version=version, port_revision=1, skills=sorted(NAMES),
+                    profiles=['cloud', 'local'], enforcement='cooperative', local_hook='inactive-example', trusted_approval_channel=False)
     result['manifest.json'] = (json.dumps(manifest, indent=2)+'\n').encode()
     return result
 
@@ -94,8 +196,10 @@ def main():
     if port.is_symlink():
         raise ValueError('refuse symlinked codex directory')
     existing = set()
-    for parent in ('skills', 'context', 'AGENTS.md', 'manifest.json'):
+    for parent in ('runtime/omp', 'agents', 'skills', 'context', 'AGENTS.md', 'manifest.json'):
         target = port/parent
+        if any(p.is_symlink() for p in target.parents if p != port.parent and port in p.parents):
+            raise ValueError(f'refuse symlink above {target}')
         for p in [target, *target.rglob('*')]:
             if p.is_symlink():
                 raise ValueError(f'refuse symlink: {p}')
