@@ -1,0 +1,15 @@
+{
+  "flow-planner": "plan",
+  "flow-plan-executor": "execute",
+  "flow-implementer": "task",
+  "flow-acceptance-reviewer": "slow",
+  "flow-evidence-verifier": "vision",
+  "flow-audit-code-health": "review_aux",
+  "flow-audit-docs": "review_aux",
+  "flow-audit-tests": "review_aux",
+  "flow-craft-reviewer": "review_aux",
+  "flow-ttc-reviewer": "review_aux",
+  "flow-cor-reviewer": "review_aux",
+  "flow-sec-reviewer": "review_aux",
+  "flow-mechanical": "smol"
+}

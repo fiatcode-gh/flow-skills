@@ -7,6 +7,10 @@ uv run --with pyyaml python tests/validate.py
 uv run python tests/planning-handoff.test.py
 uv run python tests/flow-sessions.test.py
 uv run --with pyyaml python tests/claude-code-build.test.py
+uv run --with pyyaml python tests/codex-build.test.py
+uv run python tests/codex-install.test.py
+uv run python tests/codex-trial.test.py
+node --no-warnings --experimental-strip-types tests/codex-policy.test.mjs
 node --no-warnings --experimental-strip-types tests/ai-memory.test.mjs
 node --no-warnings --experimental-strip-types tests/shell-words.test.mjs
 node --no-warnings --experimental-strip-types tests/flow-evidence-guard.test.mjs

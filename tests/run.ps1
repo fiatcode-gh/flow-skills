@@ -41,6 +41,10 @@ if ($IsWindows) {
 }
 
 Step 'validator' { uv run --with pyyaml python tests/validate.py }
+Step 'codex build' { uv run --with pyyaml python tests/codex-build.test.py }
+Step 'codex install' { uv run python tests/codex-install.test.py }
+Step 'codex trial' { uv run python tests/codex-trial.test.py }
+Step 'codex policy' { node --experimental-strip-types tests/codex-policy.test.mjs }
 Step 'flow-omp.test.ps1' { & $PWSH -NoProfile -File tests/flow-omp.test.ps1 }
 Step 'flow-exclude.test.sh' { & $bash tests/flow-exclude.test.sh }
 

@@ -93,3 +93,19 @@ Pull requests go through `gh api` REST calls: the cloud's GitHub proxy rejects `
 ## Open WebUI
 
 Import `open-webui/system-prompt.md` as a model's system prompt and the other files as prompts. Open WebUI has no shell or checkout, so it covers design, planning, review and handoff to a local harness (`flow-handoff.md`), not execution. See [EXTERNAL-INTEROP.md](EXTERNAL-INTEROP.md).
+
+## Codex preview
+
+Use a separate target checkout with no other Flow installation. From a checked-out Flow release with Python 3.11+, Git, uv and Node 24, substitute the absolute target repository root below. Keep the Flow checkout for verification and removal.
+
+```sh
+target=/absolute/path/to/project
+uv run python tools/build-codex.py --check
+uv run python codex/install.py plan --target "$target" --profile local
+uv run python codex/install.py install --target "$target" --profile local
+uv run python codex/doctor.py --target "$target" --profile local
+```
+
+For Cloud use the same commands with `--profile cloud` in the environment setup, with both checkouts available. Use a clean target and review the file list before installing. Start a fresh task and confirm which skills and agents the host actually loads. Do not publish setup changes as application code. The installer leaves trackable files in the project. Use a dedicated checkout for trials.
+
+Both profiles use cooperative approval checks. No credentials, account changes or enabled hooks are required. An environment that already loads personal Flow skills needs an isolated profile to avoid duplicate names. See [Codex](../codex/README.md) for limitations, tests and removal.

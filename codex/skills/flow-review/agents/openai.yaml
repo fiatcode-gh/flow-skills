@@ -1,0 +1,4 @@
+interface:
+  display_name: "Flow Review v6.5.0 · Codex r1"
+policy:
+  allow_implicit_invocation: true

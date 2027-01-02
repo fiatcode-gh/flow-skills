@@ -9,12 +9,13 @@
 
 Flow is an engineering workflow for coding agents. It makes an agent agree with you on what to build before it builds, prove its work before it claims it is done, and ask before it does anything other people can see. Substantial work goes from your request to an approved contract, an execution-grade plan, verified code and an integration you choose.
 
-It is for people who already work with a coding agent and want it to behave like a careful engineer rather than an eager one. This repository holds Flow for three harnesses, one directory each:
+It is for people who already work with a coding agent and want it to behave like a careful engineer rather than an eager one. This repository holds Flow for four harnesses, one directory each:
 
 | Harness | Directory | Installs into | How |
 |---|---|---|---|
 | [OMP](https://github.com/can1357/oh-my-pi) (canonical) | `omp/` | `~/.omp/profiles/<profile>/agent/` | `omp/bin/flow-omp install` |
 | Claude Code on the web | `claude-code/` (generated from `omp/`) | your claude.ai account, as a plugin | Add marketplace on claude.ai |
+| Codex (preview) | [codex/](codex/README.md) | project checkout | project installer, cooperative checks |
 | Open WebUI | `open-webui/` | a model's system prompt and prompts | manual import |
 
 Another harness needs a port: [docs/PORTING.md](docs/PORTING.md) tells an agent how to write one.
