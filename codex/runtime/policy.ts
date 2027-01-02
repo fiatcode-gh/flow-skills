@@ -9,6 +9,9 @@ import {patterns} from "./omp/patterns.ts";
 
 export const tree = gate.worktreeIdentity;
 export const protectedWrite = (root:string, paths:string[]) =>
+    // Protect literal Git metadata even when Git reports a different root spelling.
+    // Keep the canonical checks for symlinks and linked worktrees.
+    paths.some(path => /(?:^|[\\/])\.git(?:[\\/]|$)/i.test(path)) ||
     gate.writesGit(root,{paths}) || gate.writesFlowRuntime(root,{paths});
 
 export function credential(cwd:string, tool:string, value:string) {

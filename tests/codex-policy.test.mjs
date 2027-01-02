@@ -22,6 +22,11 @@ try {
     assert.equal(deny("Bash",{command:"git status"}),false);
     assert.ok(deny("Bash",{}));
     assert.ok(deny("apply_patch",{command:"*** Begin Patch\n*** Update File: .git/config\n*** End Patch"}));
+    const patchDenied=path=>deny("apply_patch",{command:"*** Begin Patch\n*** Update File: "+path+"\n*** End Patch"});
+    // Git can report a different root from the path used by the patch tool.
+    assert.ok(patchDenied("../other/.git/config"));
+    assert.ok(patchDenied("..\\other\\.GiT\\config"));
+    assert.equal(patchDenied("docs/.gitignore"),false);
     assert.ok(deny("mcp__filesystem__read_file",{path:".env"}));
     assert.ok(deny("mcp__github__create_pull_request",{}));
     assert.ok(deny("spawn_agent",{agent_type:"flow-implementer",message:"x",approved:true}));
