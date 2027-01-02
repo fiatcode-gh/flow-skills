@@ -5,11 +5,12 @@ import {present,tree} from "./policy.ts";
 
 try {
     const [dir,kind,path,...extra]=process.argv.slice(2);
-    const root=realpathSync(dir);
+    // Windows temp paths can use 8.3 aliases while Git returns long names.
+    const root=realpathSync.native(dir);
     const top=execFileSync("git",["rev-parse","--show-toplevel"],{
         cwd:root,encoding:"utf8",stdio:["ignore","pipe","pipe"]
     }).trim();
-    if(realpathSync(top)!==root || extra.length) throw Error();
+    if(realpathSync.native(top)!==root || extra.length) throw Error();
     if(kind==="tree" && !path) console.log(JSON.stringify(tree(root)));
     else if(path && (kind==="contract" || kind==="plan" || kind==="implementation"))
         console.log(JSON.stringify(present(root,kind,path)));

@@ -57,8 +57,9 @@ try {
     assert.equal(dispatch(state),undefined);
     writeFileSync(task,"b");
     assert.match(dispatch(state),/attachments/);
-    const probe=()=>JSON.parse(execFileSync(process.execPath,["--experimental-strip-types","codex/runtime/inspect.ts",root,"plan",plan],{encoding:"utf8"}));
+    const probe=(cwd=root,artifact=plan)=>JSON.parse(execFileSync(process.execPath,["--experimental-strip-types","codex/runtime/inspect.ts",cwd,"plan",artifact],{encoding:"utf8",stdio:"pipe"}));
     assert.deepEqual(probe(),present(root,"plan",plan));
+    assert.throws(()=>probe(join(root,".flow"),join(root,plan)), /Cannot verify evidence/);
     const accepted=tree(root).fingerprint;
     writeFileSync(join(root,"untracked"),"test");
     assert.notEqual(tree(root).fingerprint,accepted);
